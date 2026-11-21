@@ -64,6 +64,8 @@ public static class ReviewStatuses
 public static class WithdrawalStatuses
 {
     public const string PendingReview = "PendingReview";
+    public const string Processing = "Processing";
+    // Keep the legacy value reserved during upgrade; new approvals use Processing.
     public const string Approved = "Approved";
     public const string Rejected = "Rejected";
     public const string Completed = "Completed";
@@ -158,6 +160,10 @@ public class Store
     public string? OwnerAvatarUrl { get; set; }
     public string? OwnerName { get; set; }
     public string? OwnerPhone { get; set; }
+    public string? PayoutAccountName { get; set; }
+    public string? PayoutBankName { get; set; }
+    public string? PayoutBankBranch { get; set; }
+    public string? PayoutCardNumberProtected { get; set; }
     public string? IdCardFrontUrl { get; set; }
     public string? IdCardBackUrl { get; set; }
     public string? PropertyCertificateUrl { get; set; }
@@ -435,11 +441,22 @@ public class WithdrawalRecord
 {
     public Guid Id { get; set; }
     public Guid StoreId { get; set; }
+    public string WithdrawalNumber { get; set; } = string.Empty;
     public string Account { get; set; } = string.Empty;
+    public string PayoutAccountName { get; set; } = string.Empty;
+    public string PayoutBankName { get; set; } = string.Empty;
+    public string PayoutBankBranch { get; set; } = string.Empty;
+    public string PayoutCardNumberProtected { get; set; } = string.Empty;
+    public string? IdempotencyKey { get; set; }
     public int AmountCents { get; set; }
+    public int? ActualAmountCents { get; set; }
+    public string? PaymentVoucherUrl { get; set; }
+    public string? PaymentReference { get; set; }
     public string Status { get; set; } = WithdrawalStatuses.PendingReview;
     public Guid? ReviewedByAdminId { get; set; }
     public string? ReviewComment { get; set; }
+    public Guid? CompletedByAdminId { get; set; }
+    public DateTime? CompletedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? ReviewedAt { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;

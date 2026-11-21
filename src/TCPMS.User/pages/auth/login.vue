@@ -62,13 +62,13 @@
 			</view>
 
 			<view class="agreement-list">
-				<view class="agreement-row" @tap="toggleAgreement('service')">
-					<checkbox :checked="agreements.service" color="#148b83" />
-					<text>我已阅读并同意 <text class="agreement-link">《择居青旅用户协议》</text> 与 <text class="agreement-link">《隐私政策》</text></text>
-				</view>
-				<view class="agreement-row" @tap="toggleAgreement('thirdParty')">
-					<checkbox :checked="agreements.thirdParty" color="#148b83" />
-					<text>我已阅读并同意 <text class="agreement-link">《第三方服务与会员注册条款》</text></text>
+				<view class="agreement-row" @tap="toggleAgreement">
+					<checkbox :checked="agreed" color="#148b83" />
+					<view class="agreement-copy">
+						<text>阅读并同意</text>
+						<text class="agreement-link" @tap.stop="openAgreement('service')">《择居青旅用户协议》</text>
+						<text class="agreement-link" @tap.stop="openAgreement('')">及相关服务协议</text>
+					</view>
 				</view>
 			</view>
 
@@ -96,22 +96,22 @@
 				nicknameFocus: false,
 				brandMarkSrc: brandImages.mark,
 				errorMessage: '',
-				agreements: {
-					service: false,
-					thirdParty: false
-				}
+				agreed: false
 			}
 		},
 		computed: {
 			canTriggerPhone() {
-				return this.agreements.service &&
-					this.agreements.thirdParty &&
+				return this.agreed &&
 					Boolean(String(this.nickname || '').trim()) &&
 					this.status !== 'loading'
 			}
 		},
 		onLoad() {
 			this.prefillWechatProfile()
+			uni.$on('agreement:accept', this.handleAgreementAccepted)
+		},
+		onUnload() {
+			uni.$off('agreement:accept', this.handleAgreementAccepted)
 		},
 		methods: {
 			// 后端托管图加载失败（离线/域名未备案）时退回包内同款图片，避免登录页出现空图标。
@@ -129,9 +129,26 @@
 					this.avatarUrl = avatar
 				}
 			},
-			toggleAgreement(key) {
-				this.agreements[key] = !this.agreements[key]
+			toggleAgreement() {
+				this.agreed = !this.agreed
 				this.errorMessage = ''
+			},
+			// 协议正文由管理端「协议与条款」维护，登录页只负责带上选项卡标识跳转。
+			openAgreement(tab) {
+				const query = tab ? `?tab=${tab}&from=login` : '?from=login'
+				uni.navigateTo({
+					url: `/pages/rule/index${query}`,
+					fail: () => uni.showToast({ title: '协议页面打开失败，请稍后重试', icon: 'none' })
+				})
+			},
+			// 条款页点「我已全部阅读并同意」后回到这里，自动勾选同意。
+			handleAgreementAccepted() {
+				this.agreed = true
+				// 之前因未勾选协议报的错，现在条件已满足，顺手把提示清掉。
+				if (this.errorMessage === '请阅读并同意用户协议及相关服务协议') {
+					this.errorMessage = ''
+					this.status = 'idle'
+				}
 			},
 			handleChooseAvatar(event) {
 				const url = event?.detail?.avatarUrl || ''
@@ -159,8 +176,8 @@
 				})
 			},
 			validateAuthorization() {
-				if (!this.agreements.service || !this.agreements.thirdParty) {
-					this.errorMessage = '请先阅读并同意相关协议'
+				if (!this.agreed) {
+					this.errorMessage = '请阅读并同意用户协议及相关服务协议'
 					this.status = 'error'
 					return
 				}
@@ -175,7 +192,7 @@
 			},
 			async handlePhoneNumber(event) {
 				if (this.status === 'loading') return
-				if (!this.agreements.service || !this.agreements.thirdParty) {
+				if (!this.agreed) {
 					this.validateAuthorization()
 					return
 				}
@@ -454,7 +471,7 @@
 		transform-origin: left top;
 	}
 
-	.agreement-row > text {
+	.agreement-copy {
 		flex: 1;
 		min-width: 0;
 		margin-left: 2rpx;
@@ -462,6 +479,7 @@
 
 	.agreement-link {
 		color: #148b83;
+		text-decoration: underline;
 	}
 
 	.login-later {

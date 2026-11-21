@@ -1,64 +1,44 @@
 <template>
-	<view class="proto-page proto-page-plain rule-page">
-		<ProtoHeader :title="activeTab === 'privacy' ? '用户隐私手册' : '规则与政策'" theme="green" />
-		<view class="rule-summary proto-card">
-			<view class="rule-summary-top">
-				<view>
-					<view class="proto-pill info"><ProtoIcon name="shield" :size="18" /><text>{{ page.kicker || '合规与数字隐私标准' }}</text></view>
-					<text class="rule-summary-title">{{ page.subtitle || page.title || '择居青旅服务条款' }}</text>
-					<text class="rule-summary-desc">{{ page.summary }}</text>
-				</view>
-				<view class="rule-summary-mark"><ProtoIcon name="shield" tone="white" :size="30" /></view>
-			</view>
-			<view v-if="page.version || page.effectiveAt" class="rule-summary-meta">
-				<view><text>版本更新</text><text class="rule-summary-date">{{ page.version || '--' }}</text></view>
-				<view><text>正式生效</text><text class="rule-summary-date">{{ page.effectiveAt || '--' }}</text></view>
-			</view>
-		</view>
-		<view v-if="page.tabs.length" class="proto-tabs rule-tabs">
-			<text
-				v-for="item in page.tabs"
-				:key="item.key"
-				class="proto-tab"
-				:class="{ active: activeTab === item.key }"
-				@tap="activeTab = item.key"
-			>
-				{{ item.label }}
-			</text>
-		</view>
+	<view class="rule-page">
+		<ProtoHeader :title="headerTitle" theme="green" />
 
-		<scroll-view scroll-y class="rule-scroll">
-			<view v-if="loadState !== 'ready'" class="rule-document rule-state">
+		<scroll-view
+			v-if="page.tabs.length"
+			class="rule-tabbar"
+			scroll-x
+			:show-scrollbar="false"
+			:scroll-into-view="tabIntoView"
+		>
+			<view class="rule-tabbar-inner">
+				<view
+					v-for="item in page.tabs"
+					:id="'rule-tab-' + item.key"
+					:key="item.key"
+					class="rule-tab"
+					:class="{ active: activeTab === item.key }"
+					@tap="selectTab(item.key)"
+				>
+					<text class="rule-tab-label">{{ item.label }}</text>
+					<view class="rule-tab-line"></view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<scroll-view scroll-y class="rule-scroll" :scroll-top="scrollTop">
+			<view v-if="loadState !== 'ready'" class="rule-doc rule-state">
 				<text class="rule-state-title">{{ loadState === 'error' ? '协议内容加载失败' : '正在加载协议内容' }}</text>
 				<text class="rule-state-desc">{{ loadState === 'error' ? '请检查网络后点击下方按钮重试。' : '稍候即可查看完整的服务条款与隐私说明。' }}</text>
-				<button v-if="loadState === 'error'" class="proto-primary-button" hover-class="none" @tap="loadPage"><text>重新加载</text></button>
+				<button v-if="loadState === 'error'" class="proto-primary-button rule-state-button" hover-class="none" @tap="loadPage"><text>重新加载</text></button>
 			</view>
-			<view v-else class="rule-document">
-				<text class="rule-kicker">{{ activeContent.kicker }}</text>
-				<text class="rule-updated">{{ activeContent.updatedAt }}</text>
-				<text class="rule-title">{{ activeContent.title }}</text>
+			<view v-else class="rule-doc">
+				<view class="rule-doc-head">
+					<text v-if="activeContent.kicker || page.kicker" class="rule-doc-kicker">{{ activeContent.kicker || page.kicker }}</text>
+					<text class="rule-doc-title">{{ activeContent.title || page.subtitle }}</text>
+					<text v-if="page.summary" class="rule-doc-summary">{{ page.summary }}</text>
+					<text v-if="docMeta" class="rule-doc-meta">{{ docMeta }}</text>
+				</view>
 				<block v-for="(block, index) in activeContent.blocks" :key="index">
 					<text v-if="block.type === 'heading'" class="rule-heading">{{ block.text }}</text>
-					<view v-else-if="block.type === 'highlights'" :class="block.style === 'cards' ? 'privacy-highlights' : 'rule-compliance-list'">
-						<view
-							v-for="item in activeContent.highlights"
-							:key="item.title"
-							:class="block.style === 'cards' ? 'privacy-highlight' : 'rule-compliance-item'"
-						>
-							<block v-if="block.style === 'cards'">
-								<ProtoIcon class="privacy-icon" :name="item.icon" :size="30" />
-								<text class="privacy-title">{{ item.title }}</text>
-								<text class="privacy-desc">{{ item.desc }}</text>
-							</block>
-							<block v-else>
-								<view class="rule-compliance-icon"><ProtoIcon :name="item.icon" :size="26" /></view>
-								<view>
-									<text class="rule-compliance-title">{{ item.title }} <text class="proto-pill info">{{ item.tag }}</text></text>
-									<text class="rule-compliance-desc">{{ item.desc }}</text>
-								</view>
-							</block>
-						</view>
-					</view>
 					<view v-else-if="block.type === 'permissions'" class="rule-permissions">
 						<view v-for="item in activeContent.permissions" :key="item.title" class="sdk-item">
 							<view class="sdk-icon"><ProtoIcon :name="item.icon" :size="28" /></view>
@@ -69,10 +49,14 @@
 							<text class="proto-pill" :class="item.required ? 'warn' : 'info'">{{ item.required ? '必要' : '可选' }}</text>
 						</view>
 					</view>
-					<text v-else class="rule-paragraph">{{ block.text }}</text>
+					<text v-else-if="block.type === 'paragraph'" class="rule-paragraph">{{ block.text }}</text>
 				</block>
 			</view>
 		</scroll-view>
+
+		<view v-if="loadState === 'ready'" class="rule-footer">
+			<button class="proto-primary-button rule-agree" hover-class="none" @tap="acceptAll"><text>我已全部阅读并同意</text></button>
+		</view>
 	</view>
 </template>
 
@@ -98,17 +82,37 @@
 			return {
 				activeTab: '',
 				loadState: 'loading',
-				page: { ...EMPTY_PAGE }
+				page: { ...EMPTY_PAGE },
+				fromLogin: false,
+				tabIntoView: '',
+				scrollTop: 0
 			}
 		},
 		computed: {
+			// 从登录页带 tab 进来时，标题直接显示对应条款名称，避免用户以为跳错了页面。
+			headerTitle() {
+				const titles = { privacy: '用户隐私手册', membership: '会员注册条款' }
+				return titles[this.activeTab] || '规则与政策'
+			},
 			activeContent() {
 				const tabs = this.page.tabs || []
-				return tabs.find((item) => item.key === this.activeTab) || tabs[0] || { blocks: [], highlights: [], permissions: [] }
+				return tabs.find((item) => item.key === this.activeTab) || tabs[0] || { blocks: [], permissions: [] }
+			},
+			// 页面信息里维护的日期合并成一行，比原来的大卡片更贴近条款阅读场景。
+			docMeta() {
+				const parts = []
+				const updated = String(this.activeContent.updatedAt || '').trim()
+				const version = String(this.page.version || '').trim()
+				// 选项卡自带的更新日期优先，避免和页面级的版本日期重复展示。
+				if (updated) parts.push(updated)
+				else if (version) parts.push(`更新日期：${version}`)
+				if (this.page.effectiveAt) parts.push(`${this.page.effectiveAt} 生效`)
+				return parts.join('    ·    ')
 			}
 		},
 		onLoad(options) {
 			this.activeTab = options && options.tab ? options.tab : ''
+			this.fromLogin = Boolean(options && options.from === 'login')
 			this.loadPage()
 		},
 		methods: {
@@ -121,11 +125,32 @@
 						this.activeTab = this.page.tabs.length ? this.page.tabs[0].key : ''
 					}
 					this.loadState = 'ready'
+					// 从登录页直接落到靠后的选项卡时，把该选项卡滚动到可视区域。
+					this.$nextTick(() => {
+						this.tabIntoView = this.activeTab ? `rule-tab-${this.activeTab}` : ''
+					})
 				} catch (error) {
 					// 文案接口异常时给出重试入口，不展示过期的硬编码条款。
 					this.page = { ...EMPTY_PAGE }
 					this.loadState = 'error'
 				}
+			},
+			selectTab(key) {
+				if (!key || key === this.activeTab) return
+				this.activeTab = key
+				// scroll-top 只有值变化才会生效，用 0/1 交替把正文拉回顶部。
+				this.scrollTop = this.scrollTop === 0 ? 1 : 0
+			},
+			acceptAll() {
+				if (this.loadState !== 'ready') return
+				// 从登录页进来时，回到登录页自动勾选刚才阅读的协议，省掉一次手动点击。
+				if (this.fromLogin && this.activeTab) {
+					uni.$emit('agreement:accept', this.activeTab)
+				}
+				uni.navigateBack({
+					delta: 1,
+					fail: () => uni.reLaunch({ url: '/pages/index/index' })
+				})
 			}
 		}
 	}
@@ -133,113 +158,119 @@
 
 <style lang="scss" scoped>
 	.rule-page {
-		padding-bottom: 40rpx;
-	}
-
-	.rule-summary {
-		margin: 16rpx 24rpx 12rpx;
-		padding: 20rpx;
-		background: linear-gradient(135deg, #e0f5f3, #ffffff);
-	}
-
-	.rule-summary-top {
 		display: flex;
-		gap: 14rpx;
+		flex-direction: column;
+		height: 100vh;
+		overflow: hidden;
+		background: var(--proto-page);
 	}
 
-	.rule-summary-top > view {
-		flex: 1;
-		min-width: 0;
+	.rule-tabbar {
+		flex: 0 0 auto;
+		width: 100%;
+		background: var(--proto-surface);
+		border-bottom: 1rpx solid rgba(197, 199, 202, 0.26);
+		white-space: nowrap;
 	}
 
-	.rule-summary-top .proto-pill {
+	.rule-tabbar-inner {
+		display: inline-block;
+		padding: 0 10rpx;
+		vertical-align: top;
+	}
+
+	.rule-tab {
+		position: relative;
 		display: inline-flex;
 		align-items: center;
-		gap: 6rpx;
+		justify-content: center;
+		height: 96rpx;
+		padding: 0 22rpx 6rpx;
+		color: #5d7076;
+		font-size: 26rpx;
+		vertical-align: top;
 	}
 
-	.rule-summary-title,
-	.rule-summary-desc {
-		display: block;
+	.rule-tab-label {
+		color: inherit;
+		font-size: inherit;
+		line-height: 1;
 	}
 
-	.rule-summary-title {
-		margin-top: 16rpx;
-		color: var(--proto-text);
-		font-size: 27rpx;
+	.rule-tab.active {
+		color: var(--proto-primary-dark);
 		font-weight: 800;
 	}
 
-	.rule-summary-desc {
-		margin-top: 6rpx;
-		color: var(--proto-muted);
-		font-size: 18rpx;
-		line-height: 1.45;
+	.rule-tab-line {
+		position: absolute;
+		bottom: 10rpx;
+		left: 50%;
+		width: 46rpx;
+		height: 6rpx;
+		margin-left: -23rpx;
+		background: transparent;
+		border-radius: 6rpx;
 	}
 
-	.rule-summary-mark {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 62rpx;
-		height: 62rpx;
-		flex: 0 0 62rpx;
-		color: #ffffff;
-		background: var(--proto-primary-dark);
-		border-radius: 16rpx;
-		font-size: 30rpx;
-	}
-
-	.rule-summary-meta {
-		display: flex;
-		gap: 20rpx;
-		margin-top: 18rpx;
-		padding: 14rpx 16rpx;
-		background: rgba(255, 255, 255, 0.78);
-		border-radius: 14rpx;
-	}
-
-	.rule-summary-meta view {
-		display: flex;
-		flex: 1;
-		flex-direction: column;
-	}
-
-	.rule-summary-meta view + view {
-		border-left: 1rpx solid #d9e5e5;
-		padding-left: 20rpx;
-	}
-
-	.rule-summary-meta text {
-		color: var(--proto-muted);
-		font-size: 16rpx;
-	}
-
-	.rule-summary-date {
-		margin-top: 4rpx;
-		color: var(--proto-text);
-		font-size: 18rpx;
-	}
-
-	.rule-tabs {
-		position: relative;
-		z-index: 1;
-		box-shadow: 0 6rpx 18rpx rgba(32, 37, 43, 0.04);
+	.rule-tab.active .rule-tab-line {
+		background: var(--proto-primary);
 	}
 
 	.rule-scroll {
-		height: calc(100vh - 430rpx);
+		flex: 1;
+		height: 0;
+		min-height: 0;
+		background: var(--proto-surface);
 	}
 
-	.rule-document {
-		padding: 30rpx 28rpx 64rpx;
+	.rule-doc {
+		padding: 32rpx 32rpx 64rpx;
+	}
+
+	.rule-doc-head {
+		padding-bottom: 24rpx;
+		border-bottom: 1rpx solid rgba(197, 199, 202, 0.22);
+	}
+
+	.rule-doc-kicker {
+		display: block;
+		color: var(--proto-primary-deep);
+		font-size: 20rpx;
+		font-weight: 700;
+		letter-spacing: 2rpx;
+	}
+
+	.rule-doc-title {
+		display: block;
+		margin-top: 14rpx;
+		color: var(--proto-text);
+		font-size: 34rpx;
+		font-weight: 850;
+		line-height: 1.4;
+	}
+
+	.rule-doc-summary {
+		display: block;
+		margin-top: 10rpx;
+		color: var(--proto-muted);
+		font-size: 21rpx;
+		line-height: 1.6;
+	}
+
+	.rule-doc-meta {
+		display: block;
+		margin-top: 14rpx;
+		color: #90a2a6;
+		font-size: 19rpx;
+		line-height: 1.5;
 	}
 
 	.rule-state {
 		display: flex;
 		align-items: center;
 		flex-direction: column;
-		padding-top: 120rpx;
+		padding: 150rpx 56rpx 0;
 		text-align: center;
 	}
 
@@ -250,159 +281,42 @@
 	}
 
 	.rule-state-desc {
-		margin: 12rpx 0 32rpx;
+		margin: 12rpx 0 30rpx;
 		color: var(--proto-muted);
 		font-size: 21rpx;
 		line-height: 1.6;
 	}
 
-	.rule-state .proto-primary-button {
+	.rule-state-button {
 		width: 320rpx;
+		height: 76rpx;
+		margin: 0;
+		font-size: 26rpx;
+	}
+
+	.rule-heading {
+		display: block;
+		margin-top: 38rpx;
+		color: var(--proto-text);
+		font-size: 30rpx;
+		font-weight: 800;
+		line-height: 1.5;
+	}
+
+	.rule-paragraph {
+		display: block;
+		margin-top: 18rpx;
+		color: var(--proto-text);
+		font-size: 26rpx;
+		line-height: 1.85;
+		text-align: justify;
 	}
 
 	.rule-permissions {
 		display: flex;
 		flex-direction: column;
 		gap: 4rpx;
-		margin-top: 4rpx;
-	}
-
-	.rule-kicker,
-	.rule-updated,
-	.rule-title,
-	.rule-paragraph,
-	.rule-heading {
-		display: block;
-	}
-
-	.rule-kicker {
-		color: var(--proto-primary-dark);
-		font-size: 21rpx;
-		font-weight: 750;
-		letter-spacing: 2rpx;
-	}
-
-	.rule-updated {
 		margin-top: 8rpx;
-		color: var(--proto-muted);
-		font-size: 18rpx;
-	}
-
-	.rule-title {
-		margin-top: 22rpx;
-		color: var(--proto-text);
-		font-size: 35rpx;
-		font-weight: 850;
-		line-height: 1.35;
-	}
-
-	.rule-heading {
-		margin-top: 34rpx;
-		color: var(--proto-text);
-		font-size: 27rpx;
-		font-weight: 800;
-	}
-
-	.rule-compliance-list {
-		display: flex;
-		flex-direction: column;
-		gap: 12rpx;
-		margin-top: 16rpx;
-	}
-
-	.rule-compliance-item {
-		display: flex;
-		gap: 14rpx;
-		padding: 18rpx;
-		background: var(--proto-surface);
-		border: 1rpx solid rgba(197, 199, 202, 0.28);
-		border-radius: 16rpx;
-	}
-
-	.rule-compliance-icon {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 50rpx;
-		height: 50rpx;
-		flex: 0 0 50rpx;
-		color: var(--proto-primary-dark);
-		background: var(--proto-surface-tint);
-		border-radius: 14rpx;
-	}
-
-	.rule-compliance-item > view {
-		flex: 1;
-		min-width: 0;
-	}
-
-	.rule-compliance-title,
-	.rule-compliance-desc {
-		display: block;
-	}
-
-	.rule-compliance-title {
-		color: var(--proto-text);
-		font-size: 22rpx;
-		font-weight: 750;
-	}
-
-	.rule-compliance-title .proto-pill {
-		min-height: 28rpx;
-		padding: 0 8rpx;
-		font-size: 15rpx;
-		vertical-align: 2rpx;
-	}
-
-	.rule-compliance-desc {
-		margin-top: 5rpx;
-		color: var(--proto-muted);
-		font-size: 18rpx;
-		line-height: 1.45;
-	}
-
-	.rule-paragraph {
-		margin-top: 16rpx;
-		color: var(--proto-text);
-		font-size: 23rpx;
-		line-height: 1.8;
-	}
-
-	.privacy-highlights {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 12rpx;
-		margin-top: 26rpx;
-	}
-
-	.privacy-highlight {
-		display: flex;
-		align-items: center;
-		flex-direction: column;
-		width: calc(33.333% - 8rpx);
-		padding: 18rpx 8rpx;
-		background: var(--proto-surface-tint);
-		border-radius: 16rpx;
-		text-align: center;
-	}
-
-	.privacy-icon {
-		display: block;
-		color: var(--proto-primary-dark);
-	}
-
-	.privacy-title {
-		margin-top: 8rpx;
-		color: var(--proto-text);
-		font-size: 20rpx;
-		font-weight: 750;
-	}
-
-	.privacy-desc {
-		margin-top: 6rpx;
-		color: var(--proto-muted);
-		font-size: 16rpx;
-		line-height: 1.4;
 	}
 
 	.sdk-item {
@@ -455,5 +369,22 @@
 		min-height: 34rpx;
 		padding: 0 10rpx;
 		font-size: 17rpx;
+	}
+
+	.rule-footer {
+		flex: 0 0 auto;
+		padding: 14rpx 24rpx;
+		padding-bottom: calc(14rpx + constant(safe-area-inset-bottom));
+		padding-bottom: calc(14rpx + env(safe-area-inset-bottom));
+		background: rgba(255, 255, 255, 0.98);
+		border-top: 1rpx solid rgba(197, 199, 202, 0.4);
+		box-shadow: 0 -8rpx 24rpx rgba(32, 37, 43, 0.06);
+	}
+
+	.rule-footer .proto-primary-button {
+		height: 88rpx;
+		margin: 0;
+		border-radius: 44rpx;
+		font-size: 28rpx;
 	}
 </style>

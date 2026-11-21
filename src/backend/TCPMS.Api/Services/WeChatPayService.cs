@@ -103,7 +103,17 @@ public sealed class WeChatPayService(
             missing.Add("WeChat:ApiV3Key");
         }
         if (!HasMerchantPrivateKey) missing.Add("WeChat:MerchantPrivateKeyPem/Path");
-        if (!HasNotificationKey) missing.Add("WeChat:PlatformCertificatePath 或 WeChat:WeChatPayPublicKeyPath");
+
+        // 配了 WeChatPayPublicKeyId 说明是「微信支付公钥」模式：回调头里带的是 PUB_KEY_ID_xxx，
+        // 验签只认 WeChatPayPublicKeyPath，把 pub_key.pem 填到 PlatformCertificatePath 是无效的。
+        var usesPublicKeyMode = !string.IsNullOrWhiteSpace(_options.WeChatPayPublicKeyId);
+        var notificationKeyReady = usesPublicKeyMode ? HasWeChatPayPublicKey : HasNotificationKey;
+        if (!notificationKeyReady)
+        {
+            missing.Add(usesPublicKeyMode
+                ? "WeChat:WeChatPayPublicKeyPath（已配置 WeChatPayPublicKeyId，回调验签只用微信支付公钥）"
+                : "WeChat:PlatformCertificatePath 或 WeChat:WeChatPayPublicKeyPath");
+        }
         if (!Uri.TryCreate(_options.NotifyBaseUrl, UriKind.Absolute, out _))
         {
             missing.Add("WeChat:NotifyBaseUrl");
@@ -112,7 +122,7 @@ public sealed class WeChatPayService(
         return new WeChatConfigurationStatus(
             IsMiniProgramConfigured,
             IsPaymentConfigured &&
-            HasNotificationKey &&
+            notificationKeyReady &&
             Uri.TryCreate(_options.NotifyBaseUrl, UriKind.Absolute, out _),
             _options.MiniProgramAppId,
             _options.MerchantId,

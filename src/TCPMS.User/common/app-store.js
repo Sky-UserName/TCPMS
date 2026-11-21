@@ -366,3 +366,51 @@ export const recordRecent = (item = {}) => {
 }
 
 export const clearRecent = () => write(storageKeys.recent, [])
+
+// 接口地址切换（本地后端 <-> 线上服务器）时，清掉与后端绑定的本地缓存。
+// 不清会出现两个假故障：旧 token 在新后端验签失败、每次请求都 401 跳登录；
+// 本地演示订单混进线上列表，看起来像线上凭空多了订单。
+const lastApiBaseKey = 'tcpms.lastApiBaseUrl'
+
+const serverBoundKeys = [
+	storageKeys.apiToken,
+	storageKeys.auth,
+	storageKeys.profile,
+	storageKeys.merchant,
+	storageKeys.orders,
+	storageKeys.reviews,
+	storageKeys.guests,
+	storageKeys.favorites,
+	storageKeys.favoriteMeta,
+	storageKeys.recent
+]
+
+// 返回 true 表示检测到地址变化并已清理。首次安装只记录地址，不动缓存。
+export const syncApiBaseSwitch = (currentBaseUrl = '') => {
+	const base = String(currentBaseUrl || '').replace(/\/+$/, '')
+	if (!base) return false
+
+	let last = ''
+	try {
+		last = String(uni.getStorageSync(lastApiBaseKey) || '')
+	} catch (error) {
+		last = ''
+	}
+
+	try {
+		uni.setStorageSync(lastApiBaseKey, base)
+	} catch (error) {
+		// 存不下也不影响本次运行，只是下次还会再清理一遍。
+	}
+
+	if (!last || last === base) return false
+
+	serverBoundKeys.forEach((key) => {
+		try {
+			uni.removeStorageSync(key)
+		} catch (error) {
+			// 单个 key 删不掉不应该阻断启动。
+		}
+	})
+	return true
+}

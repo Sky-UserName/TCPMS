@@ -109,16 +109,25 @@ systemd 单元里用 `EnvironmentFile=/etc/tcpms/api.env`、`WorkingDirectory=/o
 
 ### 2.6 Nginx 反代
 
+管理端与后端同域部署时用下面这份配置。关键是 `/api/`、`/brand/`、`/uploads/` 三个前缀都要转给后端：
+
+- 只配 `/api/` 时，小程序的 logo、首页大图、门店与房型图片会全部 404（落在 nginx 的静态目录里），后端日志看不到任何请求，容易误判成小程序端问题。
+
 ~~~nginx
 server {
     listen 443 ssl http2;
-    server_name api.example.com;
-    ssl_certificate     /etc/nginx/ssl/api.example.com.pem;
-    ssl_certificate_key /etc/nginx/ssl/api.example.com.key;
+    server_name zejuminsu.cn;
+    ssl_certificate     /etc/nginx/ssl/zejuminsu.cn.pem;
+    ssl_certificate_key /etc/nginx/ssl/zejuminsu.cn.key;
 
     client_max_body_size 20m;
 
-    location / {
+    # 管理端静态站（npm run build 产出的 dist 内容）
+    root  /opt/tcpms/admin;
+    index index.html;
+
+    # 后端接口
+    location /api/ {
         proxy_pass http://127.0.0.1:5180;
         proxy_set_header Host              $host;
         proxy_set_header X-Real-IP         $remote_addr;
@@ -126,10 +135,32 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 60s;
     }
+
+    # 品牌图：随发布包放在 wwwroot/brand，缺这段会 404
+    location /brand/ {
+        proxy_pass http://127.0.0.1:5180;
+        proxy_set_header Host $host;
+        expires 7d;
+    }
+
+    # 商家上传图：缺这段所有门店/房型/评价图 404
+    location /uploads/ {
+        proxy_pass http://127.0.0.1:5180;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        expires 7d;
+    }
+
+    # 管理端前端路由
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
 }
 ~~~
 
-后端没有启用 `UseHttpsRedirection`，Nginx 终止 TLS 后走内网 HTTP 不会出现重定向循环。管理后台如果也想同域部署，加一个 `root /opt/tcpms/admin; try_files $uri $uri/ /index.html;` 的 server 块并删掉 `Cors__AllowedOrigins__*`（同源即可）。
+只做纯 API 域名（不与管理端同域）时，把 `location /` 整段换成 `location / { proxy_pass http://127.0.0.1:5180; ... }`，`/brand/`、`/uploads/` 可以省掉。
+
+后端没有启用 `UseHttpsRedirection`，Nginx 终止 TLS 后走内网 HTTP 不会出现重定向循环。同域部署后端就不用再配 `Cors__AllowedOrigins__*`。
 
 ### 2.7 上线自检
 

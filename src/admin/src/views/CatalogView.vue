@@ -42,7 +42,7 @@
         </div>
       </el-card>
 
-      <el-card class="panel-card" shadow="never">
+      <el-card class="panel-card list-card" shadow="never">
         <div class="table-toolbar room-toolbar">
           <div class="toolbar-left">
             <el-button :icon="Refresh" title="刷新房间" :loading="loading" @click="loadRooms" />
@@ -50,48 +50,82 @@
             <el-button type="primary" plain :disabled="selectedRows.length !== 1" @click="openRoomEdit(selectedRows[0])">编辑</el-button>
             <el-button type="danger" plain :disabled="!selectedRows.length" @click="removeSelected">删除</el-button>
             <el-button type="warning" plain :disabled="!selectedRows.length" @click="approveSelected">审核</el-button>
-            <strong>房间列表</strong><span class="toolbar-count">{{ filteredRooms.length }} 个房间</span>
+            <strong>房间列表</strong>
           </div>
-          <el-button text :icon="Refresh" title="刷新房间" :loading="loading" @click="loadRooms">刷新</el-button>
+          <span class="toolbar-count">共 {{ filteredRooms.length }} 个房间</span>
         </div>
-        <el-table v-loading="loading" :data="pagedRooms" class="clean-table admin-data-table room-table" row-key="id" @selection-change="selectedRows = $event">
-          <el-table-column type="selection" width="48" fixed="left" />
-          <el-table-column label="长名称" min-width="190" fixed="left"><template #default="{ row }">{{ row.longName || row.name || '—' }}</template></el-table-column>
-          <el-table-column label="房间名" min-width="160"><template #default="{ row }">{{ row.name || '—' }}</template></el-table-column>
-          <el-table-column label="门店" min-width="160"><template #default="{ row }">{{ row.storeName || '—' }}</template></el-table-column>
-          <el-table-column label="房间照片" min-width="150">
+        <el-table v-loading="loading" :data="pagedRooms" class="clean-table admin-data-table room-table" row-key="id" scrollbar-always-on @selection-change="selectedRows = $event">
+          <el-table-column type="selection" width="46" fixed="left" />
+          <el-table-column label="房间 / 门店" min-width="260" fixed="left">
             <template #default="{ row }">
               <div class="room-cell">
                 <div class="room-thumbs" v-if="imageList(row).length">
-                  <img v-for="image in imageList(row).slice(0, 3)" :key="image" :src="image" alt="" />
+                  <img :src="imageList(row)[0]" alt="" :title="`共 ${imageList(row).length} 张照片`" />
                 </div>
                 <span v-else class="room-photo empty"><el-icon><House /></el-icon></span>
+                <div class="room-cell-copy">
+                  <div class="room-name-row">
+                    <strong :title="row.longName || row.name">{{ row.longName || row.name || '未命名房间' }}</strong>
+                    <el-tag :type="row.kind === 'Bed' ? 'warning' : 'success'" effect="light" size="small">{{ kindShort(row.kind) }}</el-tag>
+                  </div>
+                  <small :title="roomSubline(row)">{{ roomSubline(row) }}</small>
+                </div>
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="房屋介绍" min-width="220"><template #default="{ row }"><span class="truncate-cell" :title="row.description || ''">{{ row.description || '—' }}</span></template></el-table-column>
-          <el-table-column label="状态" width="95"><template #default="{ row }"><el-tag :type="row.isPublished ? 'success' : 'info'" effect="light">{{ row.isPublished ? '正常' : '隐藏' }}</el-tag></template></el-table-column>
-          <el-table-column label="总预定数" width="95"><template #default="{ row }">{{ row.totalBookings ?? 0 }}</template></el-table-column>
-          <el-table-column label="审核状态" width="110"><template #default="{ row }"><span class="dot-status" :class="approvalTone(row.approvalStatus)"><i></i>{{ approvalLabel(row.approvalStatus) }}</span></template></el-table-column>
-          <el-table-column label="是否草稿" width="90"><template #default="{ row }">{{ row.isDraft ? '是' : '否' }}</template></el-table-column>
-          <el-table-column label="拒绝理由" min-width="170"><template #default="{ row }">{{ row.rejectionReason || '—' }}</template></el-table-column>
-          <el-table-column label="审核时间" min-width="160"><template #default="{ row }">{{ formatDateTime(row.reviewedAt) }}</template></el-table-column>
-          <el-table-column label="排序" width="72"><template #default="{ row }">{{ row.sortOrder ?? 0 }}</template></el-table-column>
-          <el-table-column label="创建时间" min-width="160"><template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template></el-table-column>
-          <el-table-column label="更新时间" min-width="160"><template #default="{ row }">{{ formatDateTime(row.updatedAt) }}</template></el-table-column>
-          <el-table-column label="操作" width="305" fixed="right">
+          <el-table-column label="房屋介绍" min-width="160">
+            <template #default="{ row }"><span class="truncate-cell" :title="row.description || ''">{{ row.description || '—' }}</span></template>
+          </el-table-column>
+          <el-table-column label="状态" width="124">
             <template #default="{ row }">
-              <el-button v-if="['Draft', 'PendingReview', 'Rejected'].includes(row.approvalStatus)" link type="success" @click="reviewRoom(row, true)">通过</el-button>
-              <el-button v-if="['Draft', 'PendingReview'].includes(row.approvalStatus)" link type="danger" @click="reviewRoom(row, false)">未通过</el-button>
-              <el-button type="primary" size="small" :icon="Money" @click="openPriceSettings(row)">价格设置</el-button>
-              <el-button link type="primary" @click="openRoomEdit(row)">编辑</el-button>
-              <el-button link type="danger" @click="removeRows([row])">删除</el-button>
+              <div class="room-state">
+                <el-tag :type="roomStateTone(row)" effect="light" size="small">{{ roomStateLabel(row) }}</el-tag>
+                <el-tooltip :disabled="!row.rejectionReason" :content="row.rejectionReason || ''" placement="top" effect="light">
+                  <span class="dot-status" :class="approvalTone(row.approvalStatus)"><i></i>{{ approvalLabel(row.approvalStatus) }}</span>
+                </el-tooltip>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="预定" width="66" align="center">
+            <template #default="{ row }">{{ row.totalBookings ?? 0 }}</template>
+          </el-table-column>
+          <el-table-column label="更新时间" min-width="142">
+            <template #default="{ row }">
+              <el-tooltip placement="top" effect="light">
+                <template #content>
+                  <div class="time-tip">
+                    <span>创建：{{ formatDateTime(row.createdAt) }}</span>
+                    <span>审核：{{ formatDateTime(row.reviewedAt) }}</span>
+                    <span>更新：{{ formatDateTime(row.updatedAt) }}</span>
+                  </div>
+                </template>
+                <span class="time-cell">{{ formatDateTime(row.updatedAt) }}</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="190" fixed="right">
+            <template #default="{ row }">
+              <div class="row-actions">
+                <el-button type="primary" size="small" :icon="Money" @click="openPriceSettings(row)">价格</el-button>
+                <el-button link type="primary" @click="openRoomEdit(row)">编辑</el-button>
+                <el-dropdown trigger="click" @command="(command) => handleRoomCommand(command, row)">
+                  <el-button link type="primary" class="row-more">更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item v-if="['Draft', 'PendingReview', 'Rejected'].includes(row.approvalStatus)" command="approve">审核通过</el-dropdown-item>
+                      <el-dropdown-item v-if="['Draft', 'PendingReview'].includes(row.approvalStatus)" command="reject">审核未通过</el-dropdown-item>
+                      <el-dropdown-item command="toggle" divided>{{ row.isPublished ? '下架房间' : '上架房间' }}</el-dropdown-item>
+                      <el-dropdown-item command="delete" divided>删除房间</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </div>
             </template>
           </el-table-column>
         </el-table>
         <div class="list-footer">
           <span>显示第 {{ filteredRooms.length ? (roomPage - 1) * roomPageSize + 1 : 0 }} 到 {{ Math.min(roomPage * roomPageSize, filteredRooms.length) }} 个房间，共 {{ filteredRooms.length }} 个</span>
-          <el-pagination v-model:current-page="roomPage" v-model:page-size="roomPageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="filteredRooms.length" background />
+          <AdminPager v-model:current-page="roomPage" v-model:page-size="roomPageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="filteredRooms.length" />
         </div>
       </el-card>
     </template>
@@ -109,17 +143,17 @@
 
       <el-card class="panel-card" shadow="never">
         <template #header><div class="panel-header"><div><strong>房态库存</strong><span>剩余 = 总库存 - 锁定 - 已售</span></div><el-button type="primary" plain size="small" @click="inventoryDialog = true">调整库存</el-button></div></template>
-        <el-table v-loading="scheduleLoading" :data="pagedInventoryItems" class="clean-table admin-data-table" size="small">
-          <el-table-column prop="date" label="日期" width="150"><template #default="{ row }">{{ dateOnly(row.date) }}</template></el-table-column>
-          <el-table-column prop="totalQuantity" label="总量" width="100" />
-          <el-table-column prop="lockedQuantity" label="锁定" width="100" />
-          <el-table-column prop="soldQuantity" label="已售" width="100" />
-          <el-table-column label="剩余" width="100"><template #default="{ row }"><strong :class="row.availableQuantity <= 1 ? 'danger-text' : 'success-text'">{{ row.availableQuantity }}</strong></template></el-table-column>
-          <el-table-column prop="updatedAt" label="更新时间" min-width="180" />
+        <el-table v-loading="scheduleLoading" :data="pagedInventoryItems" class="clean-table admin-data-table inventory-table" size="small">
+          <el-table-column prop="date" label="日期" min-width="140"><template #default="{ row }">{{ dateOnly(row.date) }}</template></el-table-column>
+          <el-table-column prop="totalQuantity" label="总量" min-width="100" align="center" />
+          <el-table-column prop="lockedQuantity" label="锁定" min-width="100" align="center" />
+          <el-table-column prop="soldQuantity" label="已售" min-width="100" align="center" />
+          <el-table-column label="剩余" min-width="100" align="center"><template #default="{ row }"><strong :class="row.availableQuantity <= 1 ? 'danger-text' : 'success-text'">{{ row.availableQuantity }}</strong></template></el-table-column>
+          <el-table-column label="更新时间" min-width="180"><template #default="{ row }">{{ formatDateTime(row.updatedAt) }}</template></el-table-column>
         </el-table>
         <div class="list-footer">
           <span>显示第 {{ inventoryItems.length ? (inventoryPage - 1) * inventoryPageSize + 1 : 0 }} 到 {{ Math.min(inventoryPage * inventoryPageSize, inventoryItems.length) }} 条库存记录，共 {{ inventoryItems.length }} 条</span>
-          <el-pagination v-model:current-page="inventoryPage" v-model:page-size="inventoryPageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="inventoryItems.length" background />
+          <AdminPager v-model:current-page="inventoryPage" v-model:page-size="inventoryPageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="inventoryItems.length" />
         </div>
       </el-card>
     </template>
@@ -297,9 +331,10 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowLeft, ArrowRight, Delete, House, Money, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowLeft, ArrowRight, Delete, House, Money, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { del, get, post, put } from '../api'
 import { requestNotificationRefresh } from '../notifications'
+import AdminPager from '../components/AdminPager.vue'
 
 const props = defineProps({
   storeId: { type: [String, Number], default: '' }
@@ -530,9 +565,30 @@ function formatDateTime(value) {
   if (Number.isNaN(date.getTime())) return '—'
   return date.toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
-function kindLabel(value) { return value === 'Bed' ? '多人间床位' : '独立房间' }
+function kindShort(value) { return value === 'Bed' ? '床位' : '独立房' }
 function approvalLabel(value) { return ({ Approved: '已通过', PendingReview: '审核中', Draft: '草稿', Rejected: '已拒绝', Offline: '已下架' })[value] || value || '审核中' }
 function approvalTone(value) { return ({ Approved: 'success', PendingReview: 'warning', Draft: 'warning', Rejected: 'danger', Offline: 'muted' })[value] || 'muted' }
+// 列表里的「状态」只用一个标签表达三件事：草稿、是否上架；审核结论交给下一行的小圆点，
+// 这样 16 列压到 8 列后，状态信息不用占两个独立列。
+function roomStateLabel(row) {
+  if (row.isDraft) return '草稿'
+  return row.isPublished ? '已上架' : '已下架'
+}
+function roomStateTone(row) {
+  if (row.isDraft) return 'warning'
+  return row.isPublished ? 'success' : 'info'
+}
+function roomSubline(row) {
+  const store = row.storeName || '未关联门店'
+  if (row.longName && row.name && row.name !== row.longName) return `${row.name} · ${store}`
+  return store
+}
+function handleRoomCommand(command, row) {
+  if (command === 'approve') return reviewRoom(row, true)
+  if (command === 'reject') return reviewRoom(row, false)
+  if (command === 'toggle') return togglePublish(row)
+  if (command === 'delete') return removeRows([row])
+}
 function roomStatusCount(key) {
   return rooms.value.filter((row) => key === 'all' ||
     (key === 'pending' && ['Draft', 'PendingReview'].includes(row.approvalStatus)) ||
@@ -760,7 +816,8 @@ async function approveSelected() {
 async function removeRows(rows) {
   if (!rows.length) return
   try {
-    await ElMessageBox.confirm(`删除后将无法恢复，确定删除选中的 ${rows.length} 个房间吗？`, '删除房间', { type: 'warning' })
+    const target = rows.length === 1 ? `「${rows[0].name || '该房间'}」` : `选中的 ${rows.length} 个房间`
+    await ElMessageBox.confirm(`删除后将无法恢复，确定删除${target}吗？`, '删除房间', { type: 'warning' })
     for (const row of rows) await del(`/admin/room-types/${row.id}`)
     ElMessage.success(`已删除 ${rows.length} 个房间`)
     selectedRows.value = []
@@ -1004,13 +1061,25 @@ onMounted(async () => {
 <style scoped>
 .room-toolbar{align-items:center;flex-wrap:wrap;margin-bottom:16px}
 .toolbar-left{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
-.room-table{min-width:100%}
-.room-table :deep(.el-table__header-wrapper),.room-table :deep(.el-table__body-wrapper){overflow-x:auto}
-.room-table :deep(.el-table__cell){white-space:nowrap}
-.room-table :deep(.el-button+.el-button){margin-left:5px}
-.room-thumbs{display:flex;gap:4px;align-items:center}
-.room-thumbs img{width:42px;height:36px;object-fit:cover;border-radius:5px;border:1px solid var(--admin-border)}
-.truncate-cell{display:block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 表格宽度交给 el-table 自己算，不再给根节点设固定宽度、也不强制表头/表体各自 overflow-x，
+   否则表头会单独滚一条、固定右列也会按老宽度定位被卡片裁掉。 */
+.room-table{width:100%}
+.room-table :deep(.el-table__cell){vertical-align:middle}
+.room-cell-copy{min-width:0}
+.room-name-row{display:flex;align-items:center;gap:6px;min-width:0}
+.room-name-row strong{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.room-name-row .el-tag{flex:0 0 auto}
+.room-cell-copy small{display:block;margin-top:3px;overflow:hidden;color:var(--admin-muted);font-size:11px;text-overflow:ellipsis;white-space:nowrap}
+.room-state{display:grid;justify-items:start;gap:4px;line-height:1.3}
+.room-state .dot-status{font-size:12px}
+.time-cell{color:var(--admin-muted);font-size:12px;white-space:nowrap}
+.time-tip{display:grid;gap:4px;font-size:12px;line-height:1.5}
+.row-actions{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.row-actions .el-button+.el-button{margin-left:0}
+.row-more{margin-left:0}
+.room-thumbs{display:flex;flex:0 0 auto;gap:4px;align-items:center}
+.room-thumbs img{width:40px;height:40px;object-fit:cover;border-radius:5px;border:1px solid var(--admin-border)}
+.truncate-cell{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dot-status{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .dot-status i{width:7px;height:7px;border-radius:50%;background:var(--admin-muted)}
 .dot-status.success{color:#14a887}.dot-status.success i{background:#14b88f}
@@ -1039,7 +1108,7 @@ onMounted(async () => {
 .room-status-tabs button{border:1px solid var(--admin-border);background:var(--admin-surface-soft);color:var(--admin-muted);border-radius:7px;padding:8px 14px;cursor:pointer;font:inherit}
 .room-status-tabs button.active{background:var(--admin-primary-soft);border-color:var(--admin-primary);color:var(--admin-primary);font-weight:700}
 .room-status-tabs span{margin-left:6px;font-size:12px;opacity:.7}
-.room-photo{width:46px;height:40px;border-radius:7px;overflow:hidden;background:var(--admin-surface-soft);display:inline-flex;align-items:center;justify-content:center;color:var(--admin-muted);flex:0 0 auto}
+.room-photo{width:40px;height:40px;border-radius:5px;overflow:hidden;background:var(--admin-surface-soft);display:inline-flex;align-items:center;justify-content:center;color:var(--admin-muted);flex:0 0 auto}
 .room-photo img{width:100%;height:100%;object-fit:cover}
 .room-photo.empty{border:1px dashed var(--admin-border)}
 .table-subline{display:block;color:var(--admin-muted);font-size:12px;margin-top:4px}

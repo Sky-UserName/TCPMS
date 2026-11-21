@@ -24,19 +24,46 @@ export const getVerificationQrUrl = (code) => code
 	? `${getApiBaseUrl()}/verification-qr/${encodeURIComponent(code)}`
 	: ''
 
+// 后端用 request.Scheme 拼绝对地址，但 nginx 反代后后端看到的仍是 http（未启用 ForwardedHeaders），
+// 于是上传接口会返回 http://域名/uploads/...。小程序真机不允许加载 http 图片，表现就是「图上传成功但一片空白」。
+// 这里把接口域名下的 http 资源统一升级成 https，本地 http 调试则原样保留。
+const LOCAL_HOST_PATTERN = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i
+
+const upgradeToHttpsIfNeeded = (url) => {
+	const match = String(url || '').match(/^http:\/\/([^/]+)(\/.*)?$/i)
+	if (!match) return url
+	const host = match[1] || ''
+	const rest = match[2] || ''
+	const apiBase = getApiBaseUrl()
+	// 接口本身就是 http（本地联调）时不动，避免把本地图片地址改坏。
+	if (!/^https:\/\//i.test(apiBase)) return url
+	const origin = apiBase.replace(/\/api\/v\d+\/?$/i, '')
+	// 同域，或者后端把内网地址写进了 url，都换成对外域名。
+	const sameHost = origin.toLowerCase().indexOf(`//${host.toLowerCase()}`) >= 0
+	if (sameHost || LOCAL_HOST_PATTERN.test(host)) return `${origin}${rest}`
+	return url
+}
+
 // 后端返回的图片可能是 relative path（如 /room-images/...），小程序 <image> 需要绝对地址。
 // data:image 等内联格式原样返回，避免把图片转成二次请求。
 export const getApiAssetUrl = (value) => {
 	const text = String(value || '').trim()
 	if (!text) return ''
-	if (/^(https?:|data:|wxfile:|cloud:)/i.test(text)) return text
+	if (/^(data:|wxfile:|cloud:)/i.test(text)) return text
 	// /static 是小程序包内的本地资源，保持原路径交给 <image> 解析。
 	if (/^\/static\//i.test(text)) return text
-	// /uploads 由后端根路径托管，不能再拼 /api/v1。
-	if (/^\/uploads\//i.test(text)) {
+	if (/^https?:\/\//i.test(text)) return upgradeToHttpsIfNeeded(text)
+	// /uploads、/brand 由后端站点根路径托管，不能再拼 /api/v1。
+	if (/^\/(uploads|brand)\//i.test(text)) {
 		return `${getApiBaseUrl().replace(/\/api\/v\d+\/?$/i, '')}${text}`
 	}
 	return `${getApiBaseUrl()}${text.startsWith('/') ? '' : '/'}${text}`
+}
+
+// 上传接口的返回值统一过一遍，页面拿到的 url 直接可以塞给 <image> / previewImage。
+const normalizeUploadResult = (data) => {
+	if (!data || typeof data !== 'object') return data
+	return { ...data, url: getApiAssetUrl(data.url) }
 }
 
 const toQuery = (query = {}) => {
@@ -92,7 +119,8 @@ export const apiRequest = ({ path, method = 'GET', data, query } = {}) => new Pr
 		url: `${getApiBaseUrl()}${path}${toQuery(query)}`,
 		method,
 		data,
-		timeout: 8000,
+		// 线上后端冷启动、首屏首个请求可能偏慢，8s 容易误判成「接口挂了」，放宽到 12s。
+		timeout: 12000,
 		header: {
 			'Content-Type': 'application/json',
 			...(token ? { Authorization: `Bearer ${token}` } : {})
@@ -118,7 +146,8 @@ export const apiRequest = ({ path, method = 'GET', data, query } = {}) => new Pr
 		},
 		fail: (error) => reject({
 			code: 'network_error',
-			message: error?.errMsg || '无法连接本地后端，请确认 API 服务已启动',
+			// 文案不能写死「本地后端」：发行包和开发态都可能连线上地址。
+			message: error?.errMsg || '网络连接失败，请检查网络后重试',
 			errMsg: error?.errMsg || ''
 		})
 	})
@@ -187,7 +216,11 @@ export const mapStore = (store, index = 0) => {
 		...parseImageList(store.photos),
 		...parseImageList(store.roomImageUrlsJson)
 	].filter(isUsableImage)
-	const image = [store.coverImageUrl, store.doorImageUrl, store.image, images[0]].find(isUsableImage) || fallback.image || (isRemote ? '' : prototypeImages.storeOne)
+	const image = getApiAssetUrl(
+		[store.coverImageUrl, store.doorImageUrl, store.image, images[0]].find(isUsableImage)
+		|| fallback.image
+		|| (isRemote ? '' : prototypeImages.storeOne)
+	)
 	const startingPrice = store.startingPriceCents === null || store.startingPriceCents === undefined
 		? (isRemote ? null : fallback.price)
 		: (Number(store.startingPriceCents) / 100).toFixed(2).replace(/\.00$/, '')
@@ -206,7 +239,7 @@ export const mapStore = (store, index = 0) => {
 		distance,
 		unknownDistance: store.distanceKm === null || store.distanceKm === undefined ? (isRemote ? true : fallback.unknownDistance) : false,
 		image,
-		images: images.length ? images.slice(0, 3) : (fallback.images || []),
+		images: (images.length ? images.slice(0, 3) : (fallback.images || [])).map((item) => getApiAssetUrl(item)),
 		featuredRoomId: store.featuredRoomId || (isRemote ? null : fallback.featuredRoomId),
 		featuredRoomName: store.featuredRoomName || '',
 		room: store.featuredRoomName || (isRemote ? '' : fallback.room),
@@ -260,8 +293,8 @@ export const mapRoom = (room, index = 0) => {
 		checkOutTime: room.checkOutTime || fallback.checkOutTime || '',
 		isPublished: room.isPublished !== false,
 		availability: isRemote ? '选择日期查询房态' : fallback.availability,
-		image: images[0] || (isUsableImage(room.imageUrl) ? room.imageUrl : '') || fallback.image || (isRemote ? '' : prototypeImages.roomOne),
-		images,
+		image: getApiAssetUrl(images[0] || (isUsableImage(room.imageUrl) ? room.imageUrl : '') || fallback.image || (isRemote ? '' : prototypeImages.roomOne)),
+		images: images.map((item) => getApiAssetUrl(item)),
 		sortIndex: index
 	}
 }
@@ -463,7 +496,7 @@ export const uploadMiniappAvatar = (filePath) => new Promise((resolve, reject) =
 				// Keep the raw response for a useful error below.
 			}
 			if (response.statusCode >= 200 && response.statusCode < 300) {
-				resolve(data)
+				resolve(normalizeUploadResult(data))
 				return
 			}
 			if (response.statusCode === 401) {
@@ -736,7 +769,8 @@ const uploadMerchantImage = (path, filePath) => new Promise((resolve, reject) =>
 				// 保留原始响应，下面统一给出上传失败提示。
 			}
 			if (response.statusCode >= 200 && response.statusCode < 300) {
-				resolve(data)
+				// 上传后的图片地址要能直接被 <image> 使用，统一转成 https 绝对地址。
+				resolve(normalizeUploadResult(data))
 				return
 			}
 			if (response.statusCode === 401) {
@@ -821,10 +855,10 @@ export const fetchMerchantVerifyRecords = async () => {
 
 export const fetchMerchantFinance = () => apiRequest({ path: '/merchant/finance' })
 
-export const createMerchantWithdrawal = (amountCents, account = '') => apiRequest({
+export const createMerchantWithdrawal = (amountCents, idempotencyKey) => apiRequest({
 	path: '/merchant/withdrawals',
 	method: 'POST',
-	data: { amountCents, account }
+	data: { amountCents, idempotencyKey }
 })
 
 export const fetchMerchantReviews = async (status = '') => {
@@ -857,7 +891,7 @@ export const uploadReviewImage = (filePath) => new Promise((resolve, reject) => 
 				// Keep the raw response for a useful error below.
 			}
 			if (response.statusCode >= 200 && response.statusCode < 300) {
-				resolve(data || {})
+				resolve(normalizeUploadResult(data || {}))
 				return
 			}
 			if (response.statusCode === 401) {
@@ -908,6 +942,14 @@ export const searchMerchantMembers = async (keyword = '') => {
 }
 
 export const fetchMerchantSettings = () => apiRequest({ path: '/merchant/settings' })
+
+export const fetchMerchantPayoutAccount = () => apiRequest({ path: '/merchant/payout-account' })
+
+export const saveMerchantPayoutAccount = (account) => apiRequest({
+	path: '/merchant/payout-account',
+	method: 'PUT',
+	data: account
+})
 
 export const saveMerchantSettingsRemote = (settings) => apiRequest({
 	path: '/merchant/settings',

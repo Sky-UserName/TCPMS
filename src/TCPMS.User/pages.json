@@ -230,6 +230,14 @@
 					}
 				},
 				{
+					"path": "withdraw",
+					"style": {
+						"navigationBarTitleText": "申请提现",
+						"navigationStyle": "custom",
+						"enablePullDownRefresh": false
+					}
+				},
+				{
 					"path": "rooms",
 					"style": {
 						"navigationBarTitleText": "房间管理",

@@ -62,7 +62,7 @@
 
       <div class="list-footer">
         <span>显示第 {{ filteredMembers.length ? (page - 1) * pageSize + 1 : 0 }} 到 {{ Math.min(page * pageSize, filteredMembers.length) }} 条记录，共 {{ filteredMembers.length }} 条记录</span>
-        <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="filteredMembers.length" background />
+        <AdminPager v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="filteredMembers.length" />
       </div>
     </el-card>
 
@@ -130,6 +130,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, Delete, Edit, Picture, Refresh, Search } from '@element-plus/icons-vue'
 import { del, get, put } from '../api'
+import AdminPager from '../components/AdminPager.vue'
 
 const tabs = [{ key: 'all', label: '全部' }, { key: 'enabled', label: '正常' }, { key: 'disabled', label: '停用' }]
 const members = ref([])

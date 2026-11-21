@@ -182,11 +182,14 @@
 		data() {
 			return {
 				order: demoOrders[0],
+				orderId: '',
 				roomImage: prototypeImages.roomOne,
 				storeInfo: null,
 				roomInfo: null,
 				refund: null,
-				verifyVisible: false
+				verifyVisible: false,
+				statusTimer: null,
+				skipNextShow: false
 			}
 		},
 		computed: {
@@ -393,10 +396,24 @@
 			}
 		},
 		onLoad(options) {
-			this.loadOrder(options && options.id)
+			// 记住路由里的订单号：onShow 时 this.order.id 可能还是兜底的演示订单。
+			this.orderId = String((options && options.id) || '')
+			this.skipNextShow = true
+			this.loadOrder(this.orderId).then(() => this.startStatusWatch())
 		},
+		// 从核销页、退款页、后台切回时都刷新一次，避免状态停留在进入页面时的快照。
 		onShow() {
-			this.loadOrder(this.order.id)
+			if (this.skipNextShow) {
+				this.skipNextShow = false
+				return
+			}
+			this.loadOrder(this.orderId || this.order.id).then(() => this.startStatusWatch())
+		},
+		onHide() {
+			this.stopStatusWatch()
+		},
+		onUnload() {
+			this.stopStatusWatch()
 		},
 		methods: {
 			formatYuan,
@@ -501,9 +518,46 @@
 					return
 				}
 				this.verifyVisible = true
+				// 核销码是给门店扫的，页面不会失焦，只能靠轮询感知核销结果。
+				this.startStatusWatch()
 			},
 			closeVerify() {
 				this.verifyVisible = false
+				// 收起核销码时补一次刷新：门店可能已经扫码完成，页面要跟着变成「订单完成」。
+				this.loadOrder(this.orderId || this.order.id).then(() => this.startStatusWatch())
+			},
+			// 订单待核销时保持轮询：弹出核销码时 4 秒一次，平时 12 秒一次。
+			startStatusWatch() {
+				this.stopStatusWatch()
+				if (!this.orderId || !isGuid(this.orderId)) return
+				if (this.status !== 'stay') return
+				const interval = this.verifyVisible ? 4000 : 12000
+				this.statusTimer = setInterval(() => this.refreshOrderStatus(), interval)
+			},
+			stopStatusWatch() {
+				if (this.statusTimer) {
+					clearInterval(this.statusTimer)
+					this.statusTimer = null
+				}
+			},
+			async refreshOrderStatus() {
+				if (!this.orderId || !isGuid(this.orderId)) return
+				try {
+					const remoteOrder = await fetchRemoteOrder(this.orderId, this.order)
+					this.order = remoteOrder
+					if (remoteOrder.image) this.roomImage = remoteOrder.image
+					if (this.status === 'stay') return
+					this.stopStatusWatch()
+					if (this.status === 'done') {
+						if (this.verifyVisible) {
+							this.verifyVisible = false
+							showToast('核销成功，祝您入住愉快')
+						}
+						this.loadRefundRecord()
+					}
+				} catch (error) {
+					// 单次轮询失败（后台慢或断网）不打断当前展示，下一轮继续。
+				}
 			},
 			copyVerifyCode() {
 				if (!this.verifyCode) {

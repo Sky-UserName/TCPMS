@@ -2,7 +2,7 @@
   <div class="view-stack">
     <section class="page-heading"><div><p>查看门店、库存、订单、退款和权限变更记录。</p></div><el-button :icon="Refresh" :loading="loading" @click="load">刷新日志</el-button></section>
     <el-card class="panel-card filter-card" shadow="never"><div class="filter-row"><el-input v-model="keyword" clearable placeholder="操作 / 资源 / 摘要" :prefix-icon="Search" @keyup.enter="load" /><el-button type="primary" @click="load">查询</el-button></div></el-card>
-    <el-card class="panel-card" shadow="never"><el-table v-loading="loading" :data="pagedLogs" class="clean-table admin-data-table"><el-table-column label="时间" width="180"><template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template></el-table-column><el-table-column prop="actorType" label="操作者" width="110" /><el-table-column prop="action" label="动作" width="180" /><el-table-column label="资源" min-width="180"><template #default="{ row }">{{ row.resourceType || '—' }}</template></el-table-column><el-table-column prop="summary" label="摘要" min-width="280" show-overflow-tooltip /></el-table><div class="list-footer"><span>共 {{ logs.length }} 条记录</span><el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="logs.length" background /></div></el-card>
+    <el-card class="panel-card" shadow="never"><el-table v-loading="loading" :data="pagedLogs" class="clean-table admin-data-table"><el-table-column label="时间" width="180"><template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template></el-table-column><el-table-column prop="actorType" label="操作者" width="110" /><el-table-column prop="action" label="动作" width="180" /><el-table-column label="资源" min-width="180"><template #default="{ row }">{{ row.resourceType || '—' }}</template></el-table-column><el-table-column prop="summary" label="摘要" min-width="280" show-overflow-tooltip /></el-table><div class="list-footer"><span>共 {{ logs.length }} 条记录</span><AdminPager v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="logs.length" /></div></el-card>
   </div>
 </template>
 
@@ -11,6 +11,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { get } from '../api'
+import AdminPager from '../components/AdminPager.vue'
 const logs = ref([])
 const keyword = ref('')
 const loading = ref(false)

@@ -76,6 +76,18 @@ Copy-Item appsettings.example.json appsettings.json
 Copy-Item appsettings.Development.example.json appsettings.Development.json
 ~~~
 
+五个文件只有三个参与运行，另外两个是纯模板：
+
+| 文件 | 是否入库 | 何时被读取 | 用途 |
+| --- | --- | --- | --- |
+| `appsettings.json` | 否 | 总是 | 基础项：数据库连接串、JWT、高德、微信商户参数 |
+| `appsettings.Development.json` | 否 | `ASPNETCORE_ENVIRONMENT=Development` | 本机覆盖：MySQL 地址、Swagger 打开、证书路径、回调占位地址 |
+| `appsettings.Production.json` | 否 | `ASPNETCORE_ENVIRONMENT=Production` | 生产覆盖：把密钥类字段清空，强制走环境变量 |
+| `appsettings.example.json` | **是** | 从不 | `appsettings.json` 的模板 |
+| `appsettings.Development.example.json` | **是** | 从不 | `appsettings.Development.json` 的模板 |
+
+`*.example.json` 不被任何代码加载，只用于「复制成正式文件名」这一步，也不进 bin 和发布包。环境变量优先级最高（`Jwt__SecretKey` 这类双下划线写法），可以覆盖任意文件里的值。
+
 占位符 `REPLACE_ME` 必须替换；生产环境建议改用环境变量注入，不落文件：
 
 ~~~powershell

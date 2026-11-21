@@ -1,12 +1,24 @@
 <template>
 	<view class="proto-page room-detail-page">
 		<view class="room-detail-hero">
-			<image :src="roomImages[0] || room.image" mode="aspectFill"></image>
+			<swiper
+				class="room-image-swiper"
+				:current="roomImageIndex"
+				:autoplay="roomImages.length > 1"
+				:circular="roomImages.length > 1"
+				:interval="4000"
+				:duration="400"
+				@change="onRoomImageChange"
+			>
+				<swiper-item v-for="(image, index) in roomImages" :key="index">
+					<image class="room-hero-image" :src="image" mode="aspectFill"></image>
+				</swiper-item>
+			</swiper>
 			<view class="hero-shade"></view>
 			<button class="hero-back-button" hover-class="none" aria-label="返回" :style="{ top: backButtonTop }" @tap.stop="goBack">
 				<ProtoIcon name="back" tone="white" :size="38" />
 			</button>
-			<text class="hero-photo-count">1 / {{ roomImages.length || 1 }}</text>
+			<text class="hero-photo-count">{{ roomImageIndex + 1 }} / {{ roomImages.length || 1 }}</text>
 		</view>
 		<view v-if="showScrollHeader" class="room-scroll-header">
 			<ProtoHeader title="房型详情" title-align="center" theme="green" />
@@ -274,6 +286,7 @@
 				},
 				latestReviewText: '',
 				showScrollHeader: false,
+				roomImageIndex: 0,
 				// 状态栏高度（rpx）：返回按钮要落在状态栏下方，避免被系统栏吞掉点击。
 				statusBarHeightRpx: 0,
 				openPolicies: ['checkin', 'cancel'],
@@ -428,6 +441,11 @@
 				]
 			}
 		},
+		watch: {
+			roomImages() {
+				this.roomImageIndex = 0
+			}
+		},
 		async onLoad(options) {
 			try {
 				const info = uni.getSystemInfoSync()
@@ -527,6 +545,9 @@
 			}
 		},
 		methods: {
+			onRoomImageChange(event) {
+				this.roomImageIndex = Number(event && event.detail && event.detail.current) || 0
+			},
 			async refreshReviewSummary() {
 				const roomId = String(this.room && this.room.id || '')
 				if (!isRemoteRoomId(roomId)) {
@@ -887,7 +908,13 @@
 		height: 540rpx;
 	}
 
-	.room-detail-hero > image {
+	.room-image-swiper {
+		width: 100%;
+		height: 100%;
+	}
+
+	.room-hero-image {
+		display: block;
 		width: 100%;
 		height: 100%;
 	}
@@ -899,6 +926,7 @@
 		left: 0;
 		height: 34%;
 		background: linear-gradient(180deg, transparent, rgba(32, 37, 43, 0.45));
+		pointer-events: none;
 	}
 
 	.room-detail-hero .proto-header {
@@ -920,6 +948,7 @@
 		background: rgba(32, 37, 43, 0.72);
 		border-radius: 14rpx;
 		font-size: 18rpx;
+		pointer-events: none;
 	}
 
 	.room-hero-summary {
@@ -1112,11 +1141,6 @@
 	.room-detail-hero {
 		height: 620rpx;
 		background: var(--proto-surface-low);
-	}
-
-	.room-detail-hero > image {
-		width: 100%;
-		height: 100%;
 	}
 
 	.hero-shade {

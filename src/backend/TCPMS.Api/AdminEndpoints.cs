@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -12,6 +13,8 @@ namespace TCPMS.Api;
 
 public static class AdminEndpoints
 {
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> WithdrawalActionLocks = new();
+
     public static void Map(RouteGroupBuilder admin)
     {
         admin.MapGet("/me", (ClaimsPrincipal principal) =>
@@ -214,6 +217,45 @@ public static class AdminEndpoints
             }
 
             return Results.Ok(new { url = $"/uploads/reviews/{fileName}", fileName, size = file.Length });
+        });
+
+        admin.MapPost("/uploads/withdrawal-proof", async (
+            ClaimsPrincipal principal,
+            IWebHostEnvironment environment,
+            HttpRequest request,
+            CancellationToken cancellationToken) =>
+        {
+            if (!CanManageWithdrawals(principal)) return Results.Forbid();
+
+            IFormFile? file;
+            try
+            {
+                file = (await request.ReadFormAsync(cancellationToken)).Files.GetFile("file");
+            }
+            catch (InvalidDataException)
+            {
+                return Results.BadRequest(new ApiError("withdrawal_proof_invalid", "凭证图片上传内容无效"));
+            }
+
+            if (file is null || file.Length <= 0)
+                return Results.BadRequest(new ApiError("withdrawal_proof_required", "请选择打款凭证图片"));
+            if (file.Length > 10 * 1024 * 1024)
+                return Results.BadRequest(new ApiError("withdrawal_proof_too_large", "打款凭证不能超过 10MB"));
+
+            var extension = await DetectImageExtensionAsync(file, cancellationToken);
+            if (extension is null)
+                return Results.BadRequest(new ApiError("withdrawal_proof_type_invalid", "打款凭证必须是 JPG、PNG 或 WEBP 图片"));
+
+            var directoryPath = StoragePaths.Uploads(environment, "withdrawals");
+            Directory.CreateDirectory(directoryPath);
+            var fileName = $"{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}{extension}";
+            var targetPath = Path.Combine(directoryPath, fileName);
+            await using (var stream = new FileStream(targetPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                await file.CopyToAsync(stream, cancellationToken);
+            }
+
+            return Results.Ok(new { url = $"/uploads/withdrawals/{fileName}", fileName, size = file.Length });
         });
     }
 
@@ -3098,6 +3140,131 @@ public static class AdminEndpoints
             await db.SaveChangesAsync(cancellationToken);
             return Results.NoContent();
         });
+
+        MapPageContents(admin);
+    }
+
+    /// <summary>
+    /// 小程序条款页（用户协议、隐私政策、会员注册条款）沿用了 pages:{key} 的 JSON 结构。
+    /// 资源类型里带冒号，走不了 /managed-items/{resourceType} 的路径参数，这里单独提供一对读写接口。
+    /// </summary>
+    private static void MapPageContents(RouteGroupBuilder admin)
+    {
+        admin.MapGet("/page-contents/{key}", async (
+            string key,
+            AppDbContext db,
+            ClaimsPrincipal principal,
+            CancellationToken cancellationToken) =>
+        {
+            if (!CanManageConfiguration(principal))
+            {
+                return Results.Forbid();
+            }
+            if (!IsValidPageKey(key))
+            {
+                return Results.BadRequest(new ApiError("invalid_page_key", "页面标识不正确"));
+            }
+
+            var row = await FindPageContentRowAsync(db, key, cancellationToken);
+            if (row is null)
+            {
+                return Results.NotFound(new ApiError("page_not_found", "该页面内容暂未初始化"));
+            }
+
+            var page = DeserializePageContent(row.DataJson);
+            if (page is null)
+            {
+                return Results.NotFound(new ApiError("page_content_invalid", "页面内容格式异常，请稍后重试"));
+            }
+            return Results.Ok(new { content = page, savedAt = row.UpdatedAt });
+        }).WithTags("内容");
+
+        admin.MapPut("/page-contents/{key}", async (
+            string key,
+            PageContentItem request,
+            AppDbContext db,
+            ClaimsPrincipal principal,
+            CancellationToken cancellationToken) =>
+        {
+            if (!CanManageConfiguration(principal))
+            {
+                return Results.Forbid();
+            }
+            if (!IsValidPageKey(key))
+            {
+                return Results.BadRequest(new ApiError("invalid_page_key", "页面标识不正确"));
+            }
+            if (request.Tabs is null || request.Tabs.Count == 0)
+            {
+                return Results.BadRequest(new ApiError("validation_error", "至少需要保留一个条款选项卡"));
+            }
+            foreach (var tab in request.Tabs)
+            {
+                if (string.IsNullOrWhiteSpace(tab.Key) || string.IsNullOrWhiteSpace(tab.Label))
+                {
+                    return Results.BadRequest(new ApiError("validation_error", "条款标识和名称不能为空"));
+                }
+            }
+
+            var now = DateTime.UtcNow;
+            var json = JsonSerializer.Serialize(request, PageContentJsonOptions);
+            var row = await FindPageContentRowAsync(db, key, cancellationToken);
+            if (row is null)
+            {
+                row = new AdminManagedItem
+                {
+                    Id = Guid.NewGuid(),
+                    ResourceType = $"pages:{key}",
+                    DataJson = json,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                };
+                db.AdminManagedItems.Add(row);
+            }
+            else
+            {
+                row.DataJson = json;
+                row.UpdatedAt = now;
+            }
+
+            db.AuditLogs.Add(CreateAudit(
+                principal,
+                "page_content.update",
+                $"pages:{key}",
+                row.Id.ToString(),
+                request.Title));
+            await db.SaveChangesAsync(cancellationToken);
+            return Results.Ok(new { content = request, savedAt = row.UpdatedAt });
+        }).WithTags("内容");
+    }
+
+    private static readonly JsonSerializerOptions PageContentJsonOptions = new(JsonSerializerDefaults.Web);
+
+    private static bool IsValidPageKey(string key) =>
+        !string.IsNullOrWhiteSpace(key) &&
+        key.Length <= 40 &&
+        key.All(character => char.IsLetterOrDigit(character) || character is '-' or '_');
+
+    private static Task<AdminManagedItem?> FindPageContentRowAsync(
+        AppDbContext db,
+        string key,
+        CancellationToken cancellationToken) =>
+        db.AdminManagedItems
+            .Where(x => x.ResourceType == $"pages:{key}")
+            .OrderByDescending(x => x.UpdatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    private static PageContentItem? DeserializePageContent(string dataJson)
+    {
+        if (string.IsNullOrWhiteSpace(dataJson)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<PageContentItem>(dataJson, PageContentJsonOptions);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static void MapWithdrawals(RouteGroupBuilder admin)
@@ -3107,6 +3274,7 @@ public static class AdminEndpoints
             Guid? storeId,
             AppDbContext db,
             ClaimsPrincipal principal,
+            PayoutAccountProtector payoutAccountProtector,
             CancellationToken cancellationToken) =>
         {
             if (!CanManageWithdrawals(principal))
@@ -3134,103 +3302,16 @@ public static class AdminEndpoints
             }
             if (normalizedStatus is not null)
             {
-                query = query.Where(x => x.Status == normalizedStatus);
+                query = normalizedStatus == WithdrawalStatuses.Processing
+                    ? query.Where(x => x.Status == WithdrawalStatuses.Processing || x.Status == WithdrawalStatuses.Approved)
+                    : query.Where(x => x.Status == normalizedStatus);
             }
 
             var records = await query
                 .OrderByDescending(x => x.CreatedAt)
                 .Take(500)
                 .ToListAsync(cancellationToken);
-            return Results.Ok(records.Select(ToAdminWithdrawalItem).ToList());
-        });
-
-        admin.MapPost("/withdrawals", async (
-            WithdrawalRequest request,
-            AppDbContext db,
-            ClaimsPrincipal principal,
-            CancellationToken cancellationToken) =>
-        {
-            if (!CanManageWithdrawals(principal))
-            {
-                return Results.Forbid();
-            }
-            if (string.IsNullOrWhiteSpace(request.Account) || request.AmountCents <= 0)
-            {
-                return Results.BadRequest(new ApiError("validation_error", "收款账户和提现金额必须填写"));
-            }
-
-            var store = await ResolveStoreAsync(db, request.StoreId, request.Store, cancellationToken);
-            if (store is null)
-            {
-                return Results.NotFound(new ApiError("store_not_found", "提现门店不存在"));
-            }
-            if (!CanAccessStore(principal, store.Id))
-            {
-                return Results.Forbid();
-            }
-
-            var record = new WithdrawalRecord
-            {
-                Id = Guid.NewGuid(),
-                StoreId = store.Id,
-                Store = store,
-                Account = request.Account.Trim(),
-                AmountCents = request.AmountCents,
-                Status = WithdrawalStatuses.PendingReview
-            };
-            db.WithdrawalRecords.Add(record);
-            db.AuditLogs.Add(CreateAudit(principal, "withdrawal.create", "WithdrawalRecord", record.Id.ToString(), store.Name));
-            await db.SaveChangesAsync(cancellationToken);
-            return Results.Created($"/api/v1/admin/withdrawals/{record.Id}", ToAdminWithdrawalItem(record));
-        });
-
-        admin.MapPut("/withdrawals/{id:guid}", async (
-            Guid id,
-            WithdrawalRequest request,
-            AppDbContext db,
-            ClaimsPrincipal principal,
-            CancellationToken cancellationToken) =>
-        {
-            if (!CanManageWithdrawals(principal))
-            {
-                return Results.Forbid();
-            }
-            var record = await db.WithdrawalRecords
-                .Include(x => x.Store)
-                .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
-            if (record is null)
-            {
-                return Results.NotFound(new ApiError("withdrawal_not_found", "提现记录不存在"));
-            }
-            if (!CanAccessStore(principal, record.StoreId))
-            {
-                return Results.Forbid();
-            }
-            if (string.IsNullOrWhiteSpace(request.Account) || request.AmountCents <= 0)
-            {
-                return Results.BadRequest(new ApiError("validation_error", "收款账户和提现金额必须填写"));
-            }
-
-            if (request.StoreId.HasValue || !string.IsNullOrWhiteSpace(request.Store))
-            {
-                var nextStore = await ResolveStoreAsync(db, request.StoreId, request.Store, cancellationToken);
-                if (nextStore is null)
-                {
-                    return Results.NotFound(new ApiError("store_not_found", "提现门店不存在"));
-                }
-                if (!CanAccessStore(principal, nextStore.Id))
-                {
-                    return Results.Forbid();
-                }
-                record.StoreId = nextStore.Id;
-                record.Store = nextStore;
-            }
-            record.Account = request.Account.Trim();
-            record.AmountCents = request.AmountCents;
-            record.UpdatedAt = DateTime.UtcNow;
-            db.AuditLogs.Add(CreateAudit(principal, "withdrawal.update", "WithdrawalRecord", id.ToString(), record.Store?.Name));
-            await db.SaveChangesAsync(cancellationToken);
-            return Results.Ok(ToAdminWithdrawalItem(record));
+            return Results.Ok(records.Select(x => ToAdminWithdrawalItem(x, payoutAccountProtector)).ToList());
         });
 
         admin.MapPost("/withdrawals/{id:guid}/review", async (
@@ -3238,73 +3319,152 @@ public static class AdminEndpoints
             ReviewWithdrawalRequest request,
             AppDbContext db,
             ClaimsPrincipal principal,
+            PayoutAccountProtector payoutAccountProtector,
             CancellationToken cancellationToken) =>
         {
             if (!CanManageWithdrawals(principal))
             {
                 return Results.Forbid();
             }
-            var record = await db.WithdrawalRecords
-                .Include(x => x.Store)
-                .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
-            if (record is null)
+            var gate = WithdrawalActionLocks.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(cancellationToken);
+            try
             {
-                return Results.NotFound(new ApiError("withdrawal_not_found", "提现记录不存在"));
-            }
-            if (!CanAccessStore(principal, record.StoreId))
-            {
-                return Results.Forbid();
-            }
-            if (record.Status != WithdrawalStatuses.PendingReview)
-            {
-                return Results.BadRequest(new ApiError("withdrawal_already_processed", "提现申请已经处理"));
-            }
-            if (!request.Approved && string.IsNullOrWhiteSpace(request.Comment))
-            {
-                return Results.BadRequest(new ApiError("review_comment_required", "驳回提现时必须填写原因"));
-            }
+                // Pomelo 开了 EnableRetryOnFailure，执行策略不允许业务代码直接开事务，
+                // 否则一进 BeginTransaction 就抛 InvalidOperationException（接口 500）。
+                // 整个事务交给执行策略，重试时从头重跑。
+                var executionStrategy = db.Database.CreateExecutionStrategy();
+                return await executionStrategy.ExecuteAsync(async () =>
+                {
+                    // 重试会重跑整段委托，先清掉上次尝试的跟踪实体，避免脏状态。
+                    db.ChangeTracker.Clear();
+                    await using var transaction = db.Database.IsRelational()
+                        ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
+                        : null;
+                    var record = await db.WithdrawalRecords
+                        .Include(x => x.Store)
+                        .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+                    if (record is null)
+                    {
+                        return Results.NotFound(new ApiError("withdrawal_not_found", "提现记录不存在"));
+                    }
+                    if (!CanAccessStore(principal, record.StoreId))
+                    {
+                        return Results.Forbid();
+                    }
+                    if (record.Status != WithdrawalStatuses.PendingReview)
+                    {
+                        return Results.BadRequest(new ApiError("withdrawal_already_processed", "提现申请已经处理"));
+                    }
+                    if (!request.Approved && string.IsNullOrWhiteSpace(request.Comment))
+                    {
+                        return Results.BadRequest(new ApiError("review_comment_required", "驳回提现时必须填写原因"));
+                    }
 
-            record.Status = request.Approved
-                ? WithdrawalStatuses.Approved
-                : WithdrawalStatuses.Rejected;
-            record.ReviewedByAdminId = GetUserId(principal);
-            record.ReviewedAt = DateTime.UtcNow;
-            record.ReviewComment = request.Comment?.Trim();
-            record.UpdatedAt = DateTime.UtcNow;
-            db.AuditLogs.Add(CreateAudit(
-                principal,
-                request.Approved ? "withdrawal.approve" : "withdrawal.reject",
-                "WithdrawalRecord",
-                id.ToString(),
-                record.ReviewComment));
-            await db.SaveChangesAsync(cancellationToken);
-            return Results.Ok(ToAdminWithdrawalItem(record));
+                    var now = DateTime.UtcNow;
+                    record.Status = request.Approved
+                        ? WithdrawalStatuses.Processing
+                        : WithdrawalStatuses.Rejected;
+                    record.ReviewedByAdminId = GetUserId(principal);
+                    record.ReviewedAt = now;
+                    record.ReviewComment = request.Comment?.Trim();
+                    record.UpdatedAt = now;
+                    db.AuditLogs.Add(CreateAudit(
+                        principal,
+                        request.Approved ? "withdrawal.approve" : "withdrawal.reject",
+                        "WithdrawalRecord",
+                        id.ToString(),
+                        record.ReviewComment));
+                    await db.SaveChangesAsync(cancellationToken);
+                    if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+                    return Results.Ok(ToAdminWithdrawalItem(record, payoutAccountProtector));
+                });
+            }
+            finally
+            {
+                gate.Release();
+            }
         });
 
-        admin.MapDelete("/withdrawals/{id:guid}", async (
+        admin.MapPost("/withdrawals/{id:guid}/complete", async (
             Guid id,
+            CompleteWithdrawalRequest request,
             AppDbContext db,
             ClaimsPrincipal principal,
+            PayoutAccountProtector payoutAccountProtector,
+            IWebHostEnvironment environment,
             CancellationToken cancellationToken) =>
         {
-            if (!CanManageWithdrawals(principal))
+            if (!CanManageWithdrawals(principal)) return Results.Forbid();
+            var gate = WithdrawalActionLocks.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(cancellationToken);
+            try
             {
-                return Results.Forbid();
-            }
-            var record = await db.WithdrawalRecords.SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
-            if (record is null)
-            {
-                return Results.NotFound(new ApiError("withdrawal_not_found", "提现记录不存在"));
-            }
-            if (!CanAccessStore(principal, record.StoreId))
-            {
-                return Results.Forbid();
-            }
+                // Pomelo 开了 EnableRetryOnFailure，执行策略不允许业务代码直接开事务，
+                // 否则一进 BeginTransaction 就抛 InvalidOperationException（接口 500）。
+                // 整个事务交给执行策略，重试时从头重跑。
+                var executionStrategy = db.Database.CreateExecutionStrategy();
+                return await executionStrategy.ExecuteAsync(async () =>
+                {
+                    // 重试会重跑整段委托，先清掉上次尝试的跟踪实体，避免脏状态。
+                    db.ChangeTracker.Clear();
+                    await using var transaction = db.Database.IsRelational()
+                        ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
+                        : null;
+                    var record = await db.WithdrawalRecords.Include(x => x.Store)
+                        .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+                    if (record is null)
+                    {
+                        return Results.NotFound(new ApiError("withdrawal_not_found", "提现记录不存在"));
+                    }
+                    if (!CanAccessStore(principal, record.StoreId)) return Results.Forbid();
 
-            db.WithdrawalRecords.Remove(record);
-            db.AuditLogs.Add(CreateAudit(principal, "withdrawal.delete", "WithdrawalRecord", id.ToString(), null));
-            await db.SaveChangesAsync(cancellationToken);
-            return Results.NoContent();
+                    var voucherUrl = (request.PaymentVoucherUrl ?? string.Empty).Trim();
+                    var paymentReference = string.IsNullOrWhiteSpace(request.PaymentReference)
+                        ? null
+                        : request.PaymentReference.Trim();
+                    if (request.ActualAmountCents <= 0 || request.ActualAmountCents > record.AmountCents)
+                        return Results.BadRequest(new ApiError("actual_amount_invalid", "实际到账金额必须大于 0 且不能超过申请金额"));
+                    if (paymentReference?.Length > 120)
+                        return Results.BadRequest(new ApiError("payment_reference_invalid", "打款流水号不能超过 120 个字符"));
+
+                    if (record.Status == WithdrawalStatuses.Completed)
+                    {
+                        if (record.ActualAmountCents == request.ActualAmountCents &&
+                            record.PaymentVoucherUrl == voucherUrl && record.PaymentReference == paymentReference)
+                        {
+                            if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+                            return Results.Ok(ToAdminWithdrawalItem(record, payoutAccountProtector));
+                        }
+                        return Results.Conflict(new ApiError("withdrawal_already_completed", "该提现申请已完成，不能重复修改到账记录"));
+                    }
+                    if (record.Status is not (WithdrawalStatuses.Processing or WithdrawalStatuses.Approved))
+                        return Results.Conflict(new ApiError("withdrawal_not_processing", "只有审核通过并处于处理中状态的提现申请才能确认到账"));
+                    // 打款凭证改为选填：上传了就校验文件有效，没上传也允许登记到账。
+                    if (!string.IsNullOrWhiteSpace(voucherUrl) &&
+                        (!TryResolveWithdrawalVoucherPath(voucherUrl, environment, out var voucherPath) ||
+                         !File.Exists(voucherPath)))
+                        return Results.BadRequest(new ApiError("withdrawal_proof_invalid", "打款凭证文件无效，请重新上传"));
+
+                    var now = DateTime.UtcNow;
+                    record.Status = WithdrawalStatuses.Completed;
+                    record.ActualAmountCents = request.ActualAmountCents;
+                    record.PaymentVoucherUrl = string.IsNullOrWhiteSpace(voucherUrl) ? null : voucherUrl;
+                    record.PaymentReference = paymentReference;
+                    record.CompletedByAdminId = GetUserId(principal);
+                    record.CompletedAt = now;
+                    record.UpdatedAt = now;
+                    db.AuditLogs.Add(CreateAudit(principal, "withdrawal.complete", "WithdrawalRecord", id.ToString(),
+                        $"{record.WithdrawalNumber}; actual={request.ActualAmountCents}; proof={record.PaymentVoucherUrl ?? "-"}"));
+                    await db.SaveChangesAsync(cancellationToken);
+                    if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+                    return Results.Ok(ToAdminWithdrawalItem(record, payoutAccountProtector));
+                });
+            }
+            finally
+            {
+                gate.Release();
+            }
         });
     }
 
@@ -3913,25 +4073,57 @@ public static class AdminEndpoints
         return data;
     }
 
-    private static AdminWithdrawalItem ToAdminWithdrawalItem(WithdrawalRecord record)
+    private static AdminWithdrawalItem ToAdminWithdrawalItem(
+        WithdrawalRecord record,
+        PayoutAccountProtector? payoutAccountProtector = null)
     {
         return new AdminWithdrawalItem(
             record.Id,
             record.StoreId,
             record.Store?.Name ?? "未知门店",
+            record.WithdrawalNumber,
             record.Account,
             record.AmountCents,
+            record.ActualAmountCents,
+            record.PayoutAccountName,
+            record.PayoutBankName,
+            record.PayoutBankBranch,
+            payoutAccountProtector?.Unprotect(record.PayoutCardNumberProtected) ?? string.Empty,
             record.Status switch
             {
                 WithdrawalStatuses.PendingReview => "pending",
-                WithdrawalStatuses.Approved => "approved",
+                WithdrawalStatuses.Processing or WithdrawalStatuses.Approved => "processing",
                 WithdrawalStatuses.Rejected => "rejected",
                 WithdrawalStatuses.Completed => "completed",
                 _ => record.Status
             },
+            record.PaymentVoucherUrl,
+            record.PaymentReference,
             record.CreatedAt,
             record.ReviewedAt,
+            record.CompletedAt,
+            record.UpdatedAt,
             record.ReviewComment);
+    }
+
+    private static bool TryResolveWithdrawalVoucherPath(
+        string url,
+        IWebHostEnvironment environment,
+        out string path)
+    {
+        path = string.Empty;
+        const string prefix = "/uploads/withdrawals/";
+        if (!url.StartsWith(prefix, StringComparison.Ordinal)) return false;
+
+        var fileName = url[prefix.Length..];
+        if (string.IsNullOrWhiteSpace(fileName) ||
+            fileName != Path.GetFileName(fileName) ||
+            fileName.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not '.' and not '-' and not '_'))
+            return false;
+
+        path = Path.GetFullPath(StoragePaths.Uploads(environment, "withdrawals", fileName));
+        var root = Path.GetFullPath(StoragePaths.Uploads(environment, "withdrawals") + Path.DirectorySeparatorChar);
+        return path.StartsWith(root, StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task<Store?> ResolveStoreAsync(
@@ -4164,7 +4356,7 @@ public static class AdminEndpoints
         return status.Trim().ToLowerInvariant() switch
         {
             "pending" or "pendingreview" => WithdrawalStatuses.PendingReview,
-            "approved" => WithdrawalStatuses.Approved,
+            "processing" or "approved" => WithdrawalStatuses.Processing,
             "rejected" => WithdrawalStatuses.Rejected,
             "completed" or "settled" => WithdrawalStatuses.Completed,
             _ => null

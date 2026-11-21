@@ -38,7 +38,7 @@
         </div>
       </div>
 
-      <el-table v-loading="loading" :data="pagedRows" class="clean-table admin-data-table" row-key="id" @selection-change="selectedRows = $event">
+      <el-table v-loading="loading" :data="pagedRows" class="clean-table admin-data-table" row-key="id" scrollbar-always-on @selection-change="selectedRows = $event">
         <el-table-column type="selection" width="48" fixed="left" />
         <el-table-column prop="displayName" label="员工名称" min-width="200" fixed="left">
           <template #default="{ row }">
@@ -81,7 +81,7 @@
 
       <div class="list-footer">
         <span>显示第 {{ filteredRows.length ? (page - 1) * pageSize + 1 : 0 }} 到 {{ Math.min(page * pageSize, filteredRows.length) }} 条记录，共 {{ filteredRows.length }} 条记录</span>
-        <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="filteredRows.length" background />
+        <AdminPager v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="filteredRows.length" />
       </div>
     </el-card>
 
@@ -136,6 +136,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { del, get, post, put } from '../api'
+import AdminPager from '../components/AdminPager.vue'
 
 const statusTabs = [
   { key: 'all', label: '全部' },

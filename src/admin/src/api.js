@@ -7,6 +7,16 @@ export const getVerificationQrUrl = (code) => code
   ? `${API_BASE_URL}/verification-qr/${encodeURIComponent(code)}`
   : ''
 
+export function assetUrl(path) {
+  if (!path) return ''
+  try {
+    const base = /^https?:\/\//i.test(API_BASE_URL) ? API_BASE_URL : window.location.origin
+    return new URL(path, base).toString()
+  } catch {
+    return path
+  }
+}
+
 const decodeJwtPayload = (token) => {
   try {
     const part = String(token || '').split('.')[1]

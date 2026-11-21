@@ -85,6 +85,7 @@
         :data="pagedRows"
         class="clean-table admin-data-table region-table"
         row-key="code"
+        scrollbar-always-on
         @selection-change="selectedRows = $event"
       >
         <el-table-column type="selection" width="48" fixed="left" />
@@ -126,13 +127,12 @@
 
       <div class="list-footer">
         <span>显示第 {{ filteredRows.length ? (page - 1) * pageSize + 1 : 0 }} 到 {{ Math.min(page * pageSize, filteredRows.length) }} 条记录，共 {{ filteredRows.length }} 条记录</span>
-        <el-pagination
+        <AdminPager
           v-model:current-page="page"
           v-model:page-size="pageSize"
           :page-sizes="[20, 50, 100]"
           layout="sizes, prev, pager, next, jumper"
           :total="filteredRows.length"
-          background
         />
       </div>
     </el-card>
@@ -199,6 +199,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { MoreFilled, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { del, get, post, put } from '../api'
 import { buildChinaRegionTree, normalizeRegionPayload, regionTreeFromRows, seedChinaRegions } from '../data/regions'
+import AdminPager from '../components/AdminPager.vue'
 
 const rows = ref([])
 const loading = ref(false)

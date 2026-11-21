@@ -4,11 +4,12 @@
 
 		<view class="finance-wallet">
 			<view class="finance-wallet-heading"><view><text class="finance-property">{{ storeName }}</text><ProtoIcon name="chevron-down" :size="22" /></view><button hover-class="none" @tap="withdraw">提现</button></view>
-			<text class="finance-total">¥{{ orderStats.totalAmount.toFixed(2) }}</text>
-			<text class="finance-total-label">累计金额</text>
+			<text class="finance-total">¥{{ yuan(availableCents) }}</text>
+			<text class="finance-total-label">可提现金额</text>
 			<view class="finance-wallet-grid">
 				<view v-for="item in walletItems" :key="item.label"><text>{{ item.value }}</text><text>{{ item.label }}</text></view>
 			</view>
+			<text v-if="withdrawalFrozenCents > 0" class="finance-wallet-note">其中 ¥{{ yuan(withdrawalFrozenCents) }} 为提现审核中</text>
 		</view>
 
 		<view class="finance-section-title"><text>经营概览</text><text>数据实时同步</text></view>
@@ -18,6 +19,13 @@
 				<view v-for="metric in section.metrics" :key="metric.label" class="finance-metric"><text class="finance-metric-value" :class="{ money: metric.money }">{{ metric.value }}</text><text class="finance-metric-label">{{ metric.label }}</text></view>
 			</view>
 		</view>
+		<view v-if="withdrawals.length" class="finance-data-card proto-card withdrawal-history">
+			<view class="finance-card-heading"><text>提现记录</text></view>
+			<view v-for="item in withdrawals" :key="item.id" class="withdrawal-history-row">
+				<view><text class="withdrawal-history-amount">¥{{ yuan(item.amountCents) }}</text><text class="withdrawal-history-number">{{ item.withdrawalNumber || '提现申请' }}</text></view>
+				<view class="withdrawal-history-state"><text>{{ item.status }}</text><text v-if="item.actualAmountCents">到账 ¥{{ yuan(item.actualAmountCents) }}</text></view>
+			</view>
+		</view>
 	</view>
 </template>
 
@@ -25,9 +33,10 @@
 	import ProtoHeader from '@/components/ProtoHeader.vue'
 	import ProtoIcon from '@/components/ProtoIcon.vue'
 	import { showToast } from '@/common/prototype.js'
-	import { createMerchantWithdrawal, fetchMerchantFinance, fetchMerchantProfile } from '@/common/api.js'
+	import { fetchMerchantFinance, fetchMerchantProfile } from '@/common/api.js'
 
-	const yuan = (cents) => (Number(cents || 0) / 100).toFixed(2)
+	// 模块级工具函数只在 script 里用；模板拿不到它，需要 methods 里再暴露一个同名方法。
+	const formatCents = (cents) => (Number(cents || 0) / 100).toFixed(2)
 
 	const metricSection = (title, metric, more) => ({
 		title,
@@ -36,9 +45,9 @@
 			{ value: String(metric.pendingCount || 0), label: '待使用订单' },
 			{ value: String(metric.doneCount || 0), label: '核销订单' },
 			{ value: String(metric.cancelCount || 0), label: '取消订单' },
-			{ value: `¥${yuan(metric.pendingAmountCents)}`, label: '待使用金额', money: true },
-			{ value: `¥${yuan(metric.doneAmountCents)}`, label: '核销订单金额', money: true },
-			{ value: `¥${yuan(metric.cancelAmountCents)}`, label: '取消订单金额', money: true }
+			{ value: `¥${formatCents(metric.pendingAmountCents)}`, label: '待使用金额', money: true },
+			{ value: `¥${formatCents(metric.doneAmountCents)}`, label: '核销订单金额', money: true },
+			{ value: `¥${formatCents(metric.cancelAmountCents)}`, label: '取消订单金额', money: true }
 		]
 	})
 
@@ -54,25 +63,38 @@
 			}
 		},
 		computed: {
-			orderStats() {
+			// 顶部主数字展示可提现金额，与「提现」按钮的口径保持一致。
+			availableCents() {
+				return Number((this.finance.wallet || {}).availableCents || 0)
+			},
+			// 累计金额只算真正付过款的订单（待使用 + 已核销），不含已取消/退款和未支付订单。
+			revenueCents() {
 				const all = this.finance.all || {}
-				return {
-					pending: Number(all.pendingCount || 0),
-					done: Number(all.doneCount || 0),
-					cancel: Number(all.cancelCount || 0),
-					pendingAmount: Number(all.pendingAmountCents || 0) / 100,
-					doneAmount: Number(all.doneAmountCents || 0) / 100,
-					cancelAmount: Number(all.cancelAmountCents || 0) / 100,
-					totalAmount: Number(all.totalAmountCents || 0) / 100
-				}
+				return Number(all.pendingAmountCents || 0) + Number(all.doneAmountCents || 0)
+			},
+			// 冻结 = 待核销订单金额 + 提现审核中金额，两者都还没落到可提现里。
+			frozenCents() {
+				const wallet = this.finance.wallet || {}
+				return Number(wallet.frozenCents || 0) + this.withdrawalFrozenCents
+			},
+			withdrawalFrozenCents() {
+				const wallet = this.finance.wallet || {}
+				const explicit = Number(wallet.withdrawalFrozenCents || 0)
+				if (explicit > 0) return explicit
+				// 旧版后端没返回这个字段时，用「已核销 - 可提现 - 已提现」反推审核中的金额，
+				// 保证钱包四个数字能对上，不会出现「明明核销了却提不了」的错觉。
+				const done = Number((this.finance.all || {}).doneAmountCents || 0)
+				const available = Number(wallet.availableCents || 0)
+				const withdrawn = Number(wallet.withdrawnCents || 0)
+				return Math.max(0, done - available - withdrawn)
 			},
 			walletItems() {
 				const wallet = this.finance.wallet || {}
 				return [
-					{ value: `¥${yuan(wallet.frozenCents)}`, label: '冻结中' },
-					{ value: `¥${yuan(wallet.availableCents)}`, label: '可提现' },
-					{ value: `¥${yuan(wallet.withdrawnCents)}`, label: '已提现' },
-					{ value: `¥${yuan(wallet.cancelledCents)}`, label: '已取消' }
+					{ value: `¥${formatCents(this.frozenCents)}`, label: '冻结中' },
+					{ value: `¥${formatCents(this.revenueCents)}`, label: '累计金额' },
+					{ value: `¥${formatCents(wallet.withdrawnCents)}`, label: '已提现' },
+					{ value: `¥${formatCents(wallet.cancelledCents)}`, label: '已取消' }
 				]
 			},
 			sections() {
@@ -82,12 +104,19 @@
 					metricSection('近30天数据', this.finance.days30 || {}, true),
 					metricSection('全部数据', this.finance.all || {}, true)
 				]
+			},
+			withdrawals() {
+				return Array.isArray(this.finance.withdrawals) ? this.finance.withdrawals : []
 			}
 		},
 		async onShow() {
 			await this.loadFinance()
 		},
 		methods: {
+			// 模板只能访问实例上的属性/方法，模块级 formatCents 要在 methods 里暴露成 yuan。
+			yuan(cents) {
+				return formatCents(cents)
+			},
 			async loadFinance() {
 				try {
 					const [profile, finance] = await Promise.all([fetchMerchantProfile(), fetchMerchantFinance()])
@@ -97,19 +126,18 @@
 					showToast(error?.message || '财务数据加载失败')
 				}
 			},
-			async withdraw() {
+			// 可提现为 0 时说清楚原因：钱是压在审核中的提现里，还是根本没有已核销收入。
+			withdraw() {
 				const available = Number((this.finance.wallet || {}).availableCents || 0)
-				if (available <= 0) {
-					showToast('暂无可提现余额')
+				if (available > 0) {
+					uni.navigateTo({ url: '/pages/merchant/withdraw' })
 					return
 				}
-				try {
-					await createMerchantWithdrawal(available, this.storeName)
-					showToast(`已提交提现 ¥${yuan(available)}，等待审核`)
-					await this.loadFinance()
-				} catch (error) {
-					showToast(error?.message || '提现申请失败')
+				if (this.withdrawalFrozenCents > 0) {
+					showToast(`有 ¥${formatCents(this.withdrawalFrozenCents)} 提现正在审核中`)
+					return
 				}
+				showToast('暂无可提现余额，订单核销后可提现')
 			},
 			openDetail(section) {
 				showToast(`${section.title}由服务端按订单创建时间统计`)
@@ -216,6 +244,14 @@
 		font-size: 17rpx;
 	}
 
+	// 冻结金额里可能包含提现审核中的部分，写明来源，避免「有钱却提不了」的困惑。
+	.finance-wallet-note {
+		display: block;
+		margin-top: 14rpx;
+		color: rgba(255, 255, 255, 0.78);
+		font-size: 18rpx;
+	}
+
 	.finance-section-title {
 		display: flex;
 		align-items: baseline;
@@ -290,4 +326,29 @@
 		white-space: nowrap;
 		text-align: center;
 	}
+
+	.withdrawal-history {
+		margin: 14rpx 24rpx 0;
+	}
+
+	.withdrawal-history-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16rpx;
+		padding: 16rpx 0;
+		border-top: 1rpx solid #edf1f2;
+	}
+
+	.withdrawal-history-row > view,
+	.withdrawal-history-state {
+		display: flex;
+		flex-direction: column;
+		gap: 5rpx;
+	}
+
+	.withdrawal-history-amount { color: var(--proto-text); font-size: 23rpx; font-weight: 750; }
+	.withdrawal-history-number { color: var(--proto-muted); font-size: 16rpx; }
+	.withdrawal-history-state { align-items: flex-end; color: var(--proto-primary-dark); font-size: 19rpx; }
+	.withdrawal-history-state text + text { color: var(--proto-muted); font-size: 16rpx; }
 </style>

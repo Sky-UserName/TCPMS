@@ -303,6 +303,62 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             .Property(x => x.Account)
             .HasMaxLength(200);
 
+        modelBuilder.Entity<Store>()
+            .Property(x => x.PayoutCardNumberProtected)
+            .HasMaxLength(1200);
+
+        modelBuilder.Entity<Store>()
+            .Property(x => x.PayoutAccountName)
+            .HasMaxLength(100);
+
+        modelBuilder.Entity<Store>()
+            .Property(x => x.PayoutBankName)
+            .HasMaxLength(120);
+
+        modelBuilder.Entity<Store>()
+            .Property(x => x.PayoutBankBranch)
+            .HasMaxLength(200);
+
+        modelBuilder.Entity<WithdrawalRecord>()
+            .Property(x => x.WithdrawalNumber)
+            .HasMaxLength(32);
+
+        modelBuilder.Entity<WithdrawalRecord>()
+            .HasIndex(x => x.WithdrawalNumber)
+            .IsUnique();
+
+        modelBuilder.Entity<WithdrawalRecord>()
+            .Property(x => x.PayoutCardNumberProtected)
+            .HasMaxLength(1200);
+
+        modelBuilder.Entity<WithdrawalRecord>()
+            .Property(x => x.PayoutAccountName)
+            .HasMaxLength(100);
+
+        modelBuilder.Entity<WithdrawalRecord>()
+            .Property(x => x.PayoutBankName)
+            .HasMaxLength(120);
+
+        modelBuilder.Entity<WithdrawalRecord>()
+            .Property(x => x.PayoutBankBranch)
+            .HasMaxLength(200);
+
+        modelBuilder.Entity<WithdrawalRecord>()
+            .Property(x => x.IdempotencyKey)
+            .HasMaxLength(64);
+
+        modelBuilder.Entity<WithdrawalRecord>()
+            .HasIndex(x => new { x.StoreId, x.IdempotencyKey })
+            .IsUnique();
+
+        modelBuilder.Entity<WithdrawalRecord>()
+            .Property(x => x.PaymentVoucherUrl)
+            .HasMaxLength(500);
+
+        modelBuilder.Entity<WithdrawalRecord>()
+            .Property(x => x.PaymentReference)
+            .HasMaxLength(120);
+
         modelBuilder.Entity<WithdrawalRecord>()
             .Property(x => x.Status)
             .HasMaxLength(32)

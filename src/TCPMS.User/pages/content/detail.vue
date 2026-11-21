@@ -62,7 +62,7 @@
 	import ProtoIcon from '@/components/ProtoIcon.vue'
 	import { goPage, prototypeImages, showToast } from '@/common/prototype.js'
 	import { getFavorites, toggleFavorite } from '@/common/app-store.js'
-	import { addMyFavorite, fetchArticle, fetchMyFavorites, recordMyRecent, removeMyFavorite } from '@/common/api.js'
+	import { addMyFavorite, fetchArticle, fetchMyFavorites, getApiAssetUrl, recordMyRecent, removeMyFavorite } from '@/common/api.js'
 	import { openStoreRoom } from '@/common/navigation.js'
 
 	const DEFAULT_ARTICLE_ID = 'autumn-nearby'
@@ -97,7 +97,8 @@
 				try {
 					const article = await fetchArticle(this.articleId)
 					this.article = article
-					this.articleImage = article.coverImage || prototypeImages.articleDetail
+					// 封面可能是 /uploads 相对路径或后端拼出的 http 地址，统一转成 https 绝对地址。
+					this.articleImage = getApiAssetUrl(article.coverImage) || prototypeImages.articleDetail
 					this.store = article.store
 					this.storeRoomId = article.storeRoomId
 					this.related = Array.isArray(article.related) ? article.related : []

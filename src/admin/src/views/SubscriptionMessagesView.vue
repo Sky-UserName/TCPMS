@@ -88,13 +88,12 @@
 
       <div class="list-footer">
         <span>显示第 {{ filteredTemplates.length ? (page - 1) * pageSize + 1 : 0 }} 到 {{ Math.min(page * pageSize, filteredTemplates.length) }} 条记录，共 {{ filteredTemplates.length }} 条记录</span>
-        <el-pagination
+        <AdminPager
           v-model:current-page="page"
           v-model:page-size="pageSize"
           :page-sizes="[8, 12, 24]"
           layout="sizes, prev, pager, next, jumper"
           :total="filteredTemplates.length"
-          background
         />
       </div>
     </el-card>
@@ -156,6 +155,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ArrowUp, Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { del, get, post, put } from '../api'
+import AdminPager from '../components/AdminPager.vue'
 
 const TEMPLATE_ENDPOINT = '/admin/subscription-templates'
 

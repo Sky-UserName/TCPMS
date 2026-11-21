@@ -12,7 +12,7 @@
         <strong>房型分类</strong>
         <span>共 {{ rows.length }} 种，{{ totalRooms }} 个房间</span>
       </div>
-      <el-table v-loading="loading" :data="rows" class="clean-table admin-data-table">
+      <el-table v-loading="loading" :data="pagedRows" class="clean-table admin-data-table">
         <el-table-column prop="name" label="房型分类" min-width="240">
           <template #default="{ row }">{{ row.name || '未分类' }}</template>
         </el-table-column>
@@ -23,20 +23,29 @@
         </el-table-column>
         <el-table-column prop="count" label="房间数量" width="120" />
       </el-table>
+      <div class="list-footer">
+        <span>共 {{ rows.length }} 种房型</span>
+        <AdminPager v-model:current-page="page" v-model:page-size="pageSize" :total="rows.length" />
+      </div>
       <p class="view-note">新增或修改房型分类，请到「房间管理」新增/编辑房间；修改后会立即出现在这里和发布页。</p>
     </el-card>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { get } from '../api'
+import AdminPager from '../components/AdminPager.vue'
 
 const rows = ref([])
 const loading = ref(false)
+const page = ref(1)
+const pageSize = ref(10)
 const totalRooms = computed(() => rows.value.reduce((total, item) => total + Number(item.count || 0), 0))
+const pagedRows = computed(() => rows.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
+watch(pageSize, () => { page.value = 1 })
 
 function kindLabel(value) {
   return value === 'Bed' ? '多人间床位' : '独立房间'

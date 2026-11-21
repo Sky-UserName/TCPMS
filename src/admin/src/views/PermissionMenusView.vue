@@ -45,7 +45,7 @@
         </div>
       </div>
 
-      <el-table v-loading="loading" :data="pagedRows" class="clean-table admin-data-table" row-key="key" @selection-change="selectedRows = $event">
+      <el-table v-loading="loading" :data="pagedRows" class="clean-table admin-data-table" row-key="key" scrollbar-always-on @selection-change="selectedRows = $event">
         <el-table-column type="selection" width="48" fixed="left" />
         <el-table-column label="规则（页面路径）" min-width="280" fixed="left">
           <template #default="{ row }">
@@ -87,7 +87,7 @@
 
       <div class="list-footer">
         <span>显示第 {{ filteredRows.length ? (page - 1) * pageSize + 1 : 0 }} 到 {{ Math.min(page * pageSize, filteredRows.length) }} 条记录，共 {{ filteredRows.length }} 条记录</span>
-        <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="filteredRows.length" background />
+        <AdminPager v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="filteredRows.length" />
       </div>
     </el-card>
 
@@ -144,6 +144,7 @@ import { Menu, Plus, Refresh, RefreshRight, Search, Upload } from '@element-plus
 import { get, post, put, del } from '../api'
 import { MINIAPP_ICON_OPTIONS, miniAppIconLabel, miniAppIconSrc } from '../data/miniappIcons'
 import { MINIAPP_MERCHANT_MENU } from '../data/permissionMenus'
+import AdminPager from '../components/AdminPager.vue'
 
 const statusTabs = [
   { key: 'all', label: '全部' },

@@ -83,9 +83,7 @@ public static class StoreBookingNoticeStore
             existing?.CheckIn,
             existing?.CheckOut,
             existing?.CancelRule,
-            existing?.JoinRule,
-            existing?.AutoAccept ?? true,
-            existing?.ShowPhone ?? true);
+            existing?.JoinRule);
         item.DataJson = JsonSerializer.Serialize(merged, JsonOptions);
         item.UpdatedAt = DateTime.UtcNow;
         return normalized;
@@ -142,7 +140,5 @@ public static class StoreBookingNoticeStore
         string? CheckIn,
         string? CheckOut,
         string? CancelRule,
-        string? JoinRule,
-        bool AutoAccept,
-        bool ShowPhone);
+        string? JoinRule);
 }

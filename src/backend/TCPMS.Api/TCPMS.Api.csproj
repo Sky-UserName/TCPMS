@@ -22,4 +22,19 @@
     <PackageReference Include="QRCoder" Version="1.8.1" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="8.1.4" />
   </ItemGroup>
+
+  <!-- *.example.json 只是给新环境复制用的模板，运行时不加载，也没必要进 bin 和发布包。 -->
+  <ItemGroup>
+    <Content Update="appsettings.example.json;appsettings.Development.example.json">
+      <CopyToOutputDirectory>Never</CopyToOutputDirectory>
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!-- 本机开发时上传的图片不进发布包：否则解压到服务器会把线上的门店/房型/评价图覆盖成本地测试图。 -->
+  <ItemGroup>
+    <Content Update="wwwroot/uploads/**/*">
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
 </Project>

@@ -21,7 +21,7 @@
         </button>
       </div>
       <div class="table-toolbar"><div><strong>订单列表</strong><span class="toolbar-count">{{ filteredOrders.length }} 条记录</span></div><div class="toolbar-actions"><el-tag type="warning" effect="light">待核销 {{ pendingCount }}</el-tag><el-button text :icon="Download" :disabled="!selectedRows.length" @click="exportSelected">导出选中</el-button><el-button text :icon="Refresh" @click="load">刷新</el-button></div></div>
-      <el-table v-loading="loading" :data="pagedOrders" class="clean-table admin-data-table order-data-table" row-key="id" @selection-change="selectedRows = $event">
+      <el-table v-loading="loading" :data="pagedOrders" class="clean-table admin-data-table order-data-table" row-key="id" scrollbar-always-on @selection-change="selectedRows = $event">
         <el-table-column type="selection" width="48" fixed="left" />
         <el-table-column label="用户昵称" min-width="150" show-overflow-tooltip><template #default="{ row }"><span class="table-primary-value">{{ row.userNickname || '微信用户' }}</span></template></el-table-column>
         <el-table-column label="订单号" min-width="190"><template #default="{ row }"><button class="link-button" @click="openDetail(row)">{{ row.orderNumber }}</button></template></el-table-column>
@@ -42,7 +42,7 @@
       </el-table>
       <div class="list-footer">
         <span>显示第 {{ filteredOrders.length ? (page - 1) * pageSize + 1 : 0 }} 到 {{ Math.min(page * pageSize, filteredOrders.length) }} 条记录，共 {{ filteredOrders.length }} 条记录</span>
-        <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="filteredOrders.length" background />
+        <AdminPager v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="filteredOrders.length" />
       </div>
     </el-card>
 
@@ -194,6 +194,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Refresh, Search, Close, CopyDocument } from '@element-plus/icons-vue'
 import { get, getVerificationQrUrl, money, post } from '../api'
 import { requestNotificationRefresh } from '../notifications'
+import AdminPager from '../components/AdminPager.vue'
 
 const loading = ref(false)
 const orders = ref([])

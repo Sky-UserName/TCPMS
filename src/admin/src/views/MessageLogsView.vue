@@ -39,6 +39,7 @@
         :data="pagedLogs"
         row-key="id"
         class="clean-table admin-data-table"
+        scrollbar-always-on
         @selection-change="selectedRows = $event"
       >
         <el-table-column type="selection" width="48" fixed="left" />
@@ -80,13 +81,12 @@
 
       <div class="list-footer">
         <span>显示第 {{ filteredLogs.length ? (page - 1) * pageSize + 1 : 0 }} 到 {{ Math.min(page * pageSize, filteredLogs.length) }} 条记录，共 {{ filteredLogs.length }} 条记录</span>
-        <el-pagination
+        <AdminPager
           v-model:current-page="page"
           v-model:page-size="pageSize"
           :page-sizes="[10, 20, 50]"
           layout="sizes, prev, pager, next, jumper"
           :total="filteredLogs.length"
-          background
         />
       </div>
     </el-card>
@@ -98,6 +98,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Refresh, Search } from '@element-plus/icons-vue'
 import { del, get } from '../api'
+import AdminPager from '../components/AdminPager.vue'
 
 const LOG_ENDPOINT = '/admin/message-logs'
 

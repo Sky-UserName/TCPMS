@@ -6,9 +6,12 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Transactions;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -48,6 +51,22 @@ var builder = projectWebRoot is null
 var swaggerEnabled = builder.Configuration.GetValue(
     "Swagger:Enabled",
     builder.Environment.IsDevelopment());
+
+// Windows 下默认会挂 EventLog provider；普通权限写「.NET Runtime」源会被拒绝，
+// 记录错误日志时反而抛 AggregateException，把真实异常盖成空响应（本地联调常见）。
+// 应用日志统一只走控制台，禁用事件日志。
+if (OperatingSystem.IsWindows())
+{
+    builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(_ => false);
+}
+
+// 表单上传默认超过 64KB 就缓冲到系统临时目录；本机 Temp 不可写时，
+// 上传稍大的图片会直接 500（UnauthorizedAccessException: ASPNETCORE_xxx.tmp）。
+// 把内存缓冲阈值提到 16MB，覆盖 10MB 凭证/评价图上限，避免落盘。
+builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(options =>
+{
+    options.MemoryBufferThreshold = 16 * 1024 * 1024;
+});
 
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection("Jwt"));
 builder.Services.Configure<AmapOptions>(builder.Configuration.GetSection("Amap"));
@@ -143,6 +162,21 @@ builder.Services.AddCors(options =>
     });
 });
 builder.Services.AddSingleton<LoginThrottle>();
+var dataProtectionKeysPath = builder.Configuration["DataProtection:KeysPath"];
+if (string.IsNullOrWhiteSpace(dataProtectionKeysPath))
+{
+    dataProtectionKeysPath = Path.Combine(builder.Environment.ContentRootPath, "App_Data", "DataProtection-Keys");
+}
+else if (!Path.IsPathRooted(dataProtectionKeysPath))
+{
+    dataProtectionKeysPath = Path.Combine(builder.Environment.ContentRootPath, dataProtectionKeysPath);
+}
+dataProtectionKeysPath = Path.GetFullPath(dataProtectionKeysPath);
+Directory.CreateDirectory(dataProtectionKeysPath);
+builder.Services.AddDataProtection()
+    .SetApplicationName("TCPMS.Api")
+    .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeysPath));
+builder.Services.AddSingleton<PayoutAccountProtector>();
 builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<IPasswordHasher<AdminUser>, PasswordHasher<AdminUser>>();
 builder.Services.AddHostedService<PaymentReconciliationService>();
@@ -183,6 +217,15 @@ builder.Services.AddSwaggerGen(options =>
 
 var app = builder.Build();
 Directory.CreateDirectory(StoragePaths.Uploads(app.Environment, "avatars"));
+
+// Nginx 终止 TLS 后转发到内网 HTTP，若不读 X-Forwarded-Proto，request.Scheme 会一直是 http。
+// 上传接口用它拼图片绝对地址，结果返回 http://域名/uploads/...，小程序真机和 HTTPS 管理端都会拒绝加载。
+// 只信任回环代理（nginx 与本服务同机），不需要额外开放 KnownNetworks。
+app.UseForwardedHeaders(new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedFor,
+    ForwardLimit = 1
+});
 
 if (swaggerEnabled)
 {

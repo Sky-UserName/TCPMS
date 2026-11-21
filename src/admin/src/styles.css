@@ -727,6 +727,12 @@ button {
   padding: 6px 20px;
 }
 
+.notification-page-footer {
+  margin: 0 20px;
+  padding: 12px 0 16px;
+  border-top: 1px solid var(--admin-border);
+}
+
 .notification-page-entry {
   min-height: 68px;
   padding: 12px 0;
@@ -2153,12 +2159,32 @@ button {
 
 .list-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px 16px;
+  min-width: 0;
   padding-top: 14px;
   color: #7c8b91;
   font-size: 12px;
+}
+
+/* 列表底部统计文字在窄屏可换行，避免把卡片撑出横向滚动 */
+.list-footer > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 分页条统一靠右，宽度不够时整体换行而不是溢出卡片 */
+.list-footer .el-pagination,
+.list-footer .admin-pager {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+  margin-left: auto;
+  row-gap: 8px;
+  white-space: normal;
 }
 
 .dot-status {
@@ -2425,6 +2451,13 @@ button {
   .list-footer {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .list-footer .el-pagination,
+  .list-footer .admin-pager {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-start;
   }
 
   .toolbar-right {

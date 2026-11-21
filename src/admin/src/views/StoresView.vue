@@ -37,9 +37,9 @@
         <div class="toolbar-left"><el-button :icon="Refresh" title="刷新门店" :loading="loading" @click="load" /><el-button type="success" :icon="Plus" @click="openCreate">添加</el-button><el-button type="primary" plain :disabled="!selectedRows.length" @click="approveSelected">批量通过</el-button><strong>门店列表</strong><span class="toolbar-count">{{ filteredStores.length }} 家门店</span></div>
         <el-button text :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
       </div>
-      <el-table v-loading="loading" :data="pagedStores" class="clean-table admin-data-table" row-key="id" @selection-change="selectedRows = $event">
+      <el-table v-loading="loading" :data="pagedStores" class="clean-table admin-data-table" row-key="id" scrollbar-always-on @selection-change="selectedRows = $event">
         <el-table-column type="selection" width="48" fixed="left" />
-        <el-table-column label="账号" min-width="160"><template #default="{ row }">{{ row.code || '未设置编码' }}</template></el-table-column>
+        <el-table-column label="账号" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.code || '未设置编码' }}</template></el-table-column>
         <el-table-column label="民宿名称" min-width="210">
           <template #default="{ row }">
             <div class="store-cell"><span class="store-avatar">{{ row.name?.slice(0, 1) }}</span><div><strong>{{ row.name }}</strong></div></div>
@@ -117,7 +117,7 @@
       </el-table>
       <div class="list-footer">
         <span>显示第 {{ filteredStores.length ? (page - 1) * pageSize + 1 : 0 }} 到 {{ Math.min(page * pageSize, filteredStores.length) }} 家门店，共 {{ filteredStores.length }} 家</span>
-        <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="filteredStores.length" background />
+        <AdminPager v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="filteredStores.length" />
         <el-button text :icon="Refresh" @click="load">刷新列表</el-button>
       </div>
     </el-card>
@@ -274,6 +274,7 @@ import 'leaflet/dist/leaflet.css'
 import { get, post, put } from '../api'
 import { toRegionCascaderOptions } from '../data/regions'
 import { requestNotificationRefresh } from '../notifications'
+import AdminPager from '../components/AdminPager.vue'
 
 const emit = defineEmits(['navigate'])
 const loading = ref(false)

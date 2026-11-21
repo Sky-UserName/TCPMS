@@ -33,7 +33,7 @@ $env:ASPNETCORE_ENVIRONMENT = "Development"
 dotnet run --urls http://localhost:5180
 ~~~
 
-`Development` 环境默认使用 EF Core InMemory 数据库并写入演示种子数据。若不设置该环境变量，应用会按 `appsettings.json` 使用 MySQL，并要求数据库账号已经准备好。
+`Development` 环境读 `appsettings.json` + `appsettings.Development.json`，默认连本机 MySQL（`localhost:3306/tcpms`），不写演示数据。克隆仓库后要先按 `docs/DEVELOPMENT.md` 4.1 节把 `appsettings.example.json` 复制成 `appsettings.json`，否则缺少数据库连接串和 JWT 密钥会启动失败。
 
 - 健康检查：http://localhost:5180/api/v1/health
 - Swagger UI：http://localhost:5180/swagger

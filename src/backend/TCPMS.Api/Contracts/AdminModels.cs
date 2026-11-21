@@ -249,26 +249,34 @@ public sealed record StoreStaffItem(
     DateTime UpdatedAt,
     Guid? WxUserId = null);
 
-public sealed record WithdrawalRequest(
-    Guid? StoreId,
-    string? Store,
-    string Account,
-    int AmountCents,
-    string? Status);
-
 public sealed record ReviewWithdrawalRequest(
     bool Approved,
     string? Comment);
+
+public sealed record CompleteWithdrawalRequest(
+    int ActualAmountCents,
+    string? PaymentVoucherUrl,
+    string? PaymentReference);
 
 public sealed record AdminWithdrawalItem(
     Guid Id,
     Guid StoreId,
     string Store,
+    string WithdrawalNumber,
     string Account,
     int Amount,
+    int? ActualAmountCents,
+    string PayoutAccountName,
+    string PayoutBankName,
+    string PayoutBankBranch,
+    string PayoutCardNumber,
     string Status,
+    string? PaymentVoucherUrl,
+    string? PaymentReference,
     DateTime CreatedAt,
     DateTime? ReviewedAt,
+    DateTime? CompletedAt,
+    DateTime UpdatedAt,
     string? ReviewComment);
 
 public sealed record AdminIncomeItem(

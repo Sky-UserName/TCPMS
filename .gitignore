@@ -17,6 +17,14 @@ release/
 *.log
 *.zip
 
+# 本机构建缓存（npm/dotnet 的 TEMP 会指到这里，含大量 node 编译缓存）
+.tmp-build/
+*.tmp-build-dispose/
+
+# 后端运行时目录：DataProtection-Keys 加密商家银行卡号，丢失会导致已存数据无法解密，
+# 属于服务器本地状态，绝不入库；证书/密钥文件同理。
+src/backend/TCPMS.Api/App_Data/
+
 # Runtime uploads and local assistant data
 src/backend/TCPMS.Api/wwwroot/uploads/
 .workbuddy/

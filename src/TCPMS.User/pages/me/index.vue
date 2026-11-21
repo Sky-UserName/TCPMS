@@ -67,7 +67,7 @@
 	import { goPage, goTab, prototypeImages, showToast } from '@/common/prototype.js'
 	import { getApiToken, getGuests, getMerchantProfile, getOrders, getProfile, isLoggedIn, logout, saveMerchantProfile, setLoggedIn } from '@/common/app-store.js'
 	import { IS_DEV_BUILD } from '@/common/env.js'
-	import { fetchMerchantPermissionMenus, fetchMerchantProfile, fetchMiniappProfile, fetchMySummary, fetchRemoteOrders } from '@/common/api.js'
+	import { fetchMerchantPermissionMenus, fetchMerchantProfile, fetchMiniappProfile, fetchMySummary, fetchRemoteOrders, getApiAssetUrl } from '@/common/api.js'
 	import { scanAndVerifyOrder } from '@/common/verify.js'
 
 	// 个人中心「民宿管理」不展示的入口：发布房源、订阅消息。
@@ -208,7 +208,8 @@
 						uid: remoteProfile.id,
 						name: remoteProfile.nickname || this.profile.name || '微信用户',
 						phone: remoteProfile.phoneNumber || this.profile.phone || '',
-						avatar: remoteProfile.avatarUrl || this.profile.avatar || prototypeImages.avatar
+						// 后端头像存的是 /uploads/avatars/...，小程序不转绝对地址会显示空白。
+						avatar: getApiAssetUrl(remoteProfile.avatarUrl) || this.profile.avatar || prototypeImages.avatar
 					})
 					this.refreshData()
 				} catch (error) {

@@ -51,12 +51,17 @@
       </div>
 
       <div v-loading="notificationState.loading" class="notification-page-list">
-        <button v-for="item in filteredItems" :key="item.id" type="button" class="notification-page-entry" @click="$emit('navigate', item.view)">
+        <button v-for="item in pagedItems" :key="item.id" type="button" class="notification-page-entry" @click="$emit('navigate', item.view)">
           <span class="notification-entry-icon" :class="item.tone"><el-icon><component :is="notificationIcon(item.type)" /></el-icon></span>
           <span class="notification-entry-copy"><strong>{{ item.title }}</strong><small>{{ item.description }}</small><em>{{ formatTime(item.createdAt) }}</em></span>
           <span class="notification-page-entry-action">去处理<el-icon><ArrowRight /></el-icon></span>
         </button>
         <el-empty v-if="!filteredItems.length && !notificationState.loading" description="暂无需要处理的消息" :image-size="72" />
+      </div>
+
+      <div class="list-footer notification-page-footer">
+        <span>共 {{ filteredItems.length }} 项待处理消息</span>
+        <AdminPager v-model:current-page="page" v-model:page-size="pageSize" :total="filteredItems.length" />
       </div>
 
       <div v-if="notificationState.generatedAt" class="notification-page-foot">
@@ -67,10 +72,11 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowRight, CollectionTag, House, Location, Refresh, Tickets, Wallet } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { refreshNotifications, useAdminNotifications } from '../notifications'
+import AdminPager from '../components/AdminPager.vue'
 
 defineEmits(['navigate'])
 
@@ -89,6 +95,10 @@ const tabs = computed(() => [
 const filteredItems = computed(() => activeType.value === 'all'
   ? notificationState.items
   : notificationState.items.filter((item) => item.type === activeType.value))
+const page = ref(1)
+const pageSize = ref(10)
+const pagedItems = computed(() => filteredItems.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
+watch([activeType, pageSize], () => { page.value = 1 })
 
 function notificationIcon(type) {
   return ({ order: Tickets, refund: Wallet, store: Location, room: House, review: CollectionTag, withdrawal: Wallet })[type] || House

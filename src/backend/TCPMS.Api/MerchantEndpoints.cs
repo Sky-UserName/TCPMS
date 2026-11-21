@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
@@ -16,6 +17,7 @@ namespace TCPMS.Api;
 public static class MerchantEndpoints
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> WithdrawalLocks = new();
 
     private static readonly string[] PaidStatuses =
     [
@@ -359,6 +361,7 @@ public static class MerchantEndpoints
         MapCoupons(merchant);
         MapStaff(merchant);
         MapSettings(merchant);
+        MapPayoutAccount(merchant);
     }
 
     private static void MapRooms(RouteGroupBuilder merchant)
@@ -972,7 +975,10 @@ public static class MerchantEndpoints
                 .Where(x => x.Status == OrderStatuses.Completed)
                 .Sum(x => x.TotalAmountCents);
             var withdrawnCents = withdrawals
-                .Where(x => x.Status is WithdrawalStatuses.Approved or WithdrawalStatuses.Completed)
+                .Where(x => x.Status == WithdrawalStatuses.Completed)
+                .Sum(x => x.AmountCents);
+            var withdrawalFrozenCents = withdrawals
+                .Where(x => x.Status is WithdrawalStatuses.PendingReview or WithdrawalStatuses.Processing or WithdrawalStatuses.Approved)
                 .Sum(x => x.AmountCents);
             var frozenCents = orders
                 .Where(x => PaidStatuses.Contains(x.Status))
@@ -987,7 +993,8 @@ public static class MerchantEndpoints
                 wallet = new
                 {
                     frozenCents,
-                    availableCents = Math.Max(0, completedCents - withdrawnCents),
+                    withdrawalFrozenCents,
+                    availableCents = Math.Max(0, completedCents - withdrawnCents - withdrawalFrozenCents),
                     withdrawnCents,
                     cancelledCents = orders
                         .Where(x => CancelledStatuses.Contains(x.Status))
@@ -996,11 +1003,15 @@ public static class MerchantEndpoints
                 withdrawals = withdrawals.Take(20).Select(x => new
                 {
                     id = x.Id,
+                    withdrawalNumber = x.WithdrawalNumber,
                     amountCents = x.AmountCents,
+                    actualAmountCents = x.ActualAmountCents,
+                    paymentVoucherUrl = x.PaymentVoucherUrl,
+                    reviewComment = x.ReviewComment,
                     status = x.Status switch
                     {
                         WithdrawalStatuses.PendingReview => "审核中",
-                        WithdrawalStatuses.Approved => "已通过",
+                        WithdrawalStatuses.Processing or WithdrawalStatuses.Approved => "打款处理中",
                         WithdrawalStatuses.Completed => "已到账",
                         _ => "已驳回"
                     },
@@ -1013,47 +1024,188 @@ public static class MerchantEndpoints
             MerchantWithdrawalRequest request,
             AppDbContext db,
             ClaimsPrincipal principal,
+            PayoutAccountProtector payoutAccountProtector,
+            CancellationToken cancellationToken) =>
+        {
+            var ctx = await ResolveMerchantAsync(db, principal, cancellationToken);
+            if (ctx.User is null) return Results.Unauthorized();
+            if (ctx.Store is null) return MerchantNotBound();
+            if (request.AmountCents <= 0)
+            {
+                return Results.BadRequest(new ApiError("withdrawal_amount_invalid", "提现金额必须大于 0"));
+            }
+            if (!Guid.TryParse(request.IdempotencyKey, out var parsedIdempotencyKey))
+            {
+                return Results.BadRequest(new ApiError("withdrawal_idempotency_key_required", "提现请求标识无效，请重试"));
+            }
+
+            var storeId = ctx.Store.Id;
+            var gate = WithdrawalLocks.GetOrAdd(storeId, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(cancellationToken);
+            try
+            {
+                // Pomelo 开了 EnableRetryOnFailure，执行策略不允许业务代码直接开事务：
+                // 原写法一进 BeginTransaction 就抛 InvalidOperationException，提现必然 500。
+                // 把「开事务 → 幂等校验 → 余额校验 → 落单」整体交给执行策略，由它决定是否重试。
+                var executionStrategy = db.Database.CreateExecutionStrategy();
+                return await executionStrategy.ExecuteAsync(async () =>
+                {
+                    // 重试会重跑整段委托，先清掉上一次尝试留下的跟踪实体，避免重复插入提现单。
+                    db.ChangeTracker.Clear();
+                    await using var transaction = db.Database.IsRelational()
+                        ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
+                        : null;
+
+                    var idempotencyKey = parsedIdempotencyKey.ToString("N");
+                    var existingRequest = await db.WithdrawalRecords.AsNoTracking()
+                        .SingleOrDefaultAsync(x => x.StoreId == storeId && x.IdempotencyKey == idempotencyKey, cancellationToken);
+                    if (existingRequest is not null)
+                    {
+                        if (existingRequest.AmountCents != request.AmountCents)
+                        {
+                            return Results.Conflict(new ApiError("withdrawal_idempotency_conflict", "该提现请求已使用，请刷新后重试"));
+                        }
+                        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+                        return Results.Ok(ToMerchantWithdrawalResponse(existingRequest));
+                    }
+
+                    var orders = await db.BookingOrders.AsNoTracking()
+                        .Where(x => x.StoreId == storeId && x.Status == OrderStatuses.Completed)
+                        .Select(x => x.TotalAmountCents)
+                        .ToListAsync(cancellationToken);
+                    var withdrawals = await db.WithdrawalRecords.AsNoTracking()
+                        .Where(x => x.StoreId == storeId &&
+                                    (x.Status == WithdrawalStatuses.PendingReview ||
+                                     x.Status == WithdrawalStatuses.Processing ||
+                                     x.Status == WithdrawalStatuses.Approved ||
+                                     x.Status == WithdrawalStatuses.Completed))
+                        .Select(x => x.AmountCents)
+                        .ToListAsync(cancellationToken);
+                    var available = orders.Sum() - withdrawals.Sum();
+                    if (request.AmountCents > available)
+                    {
+                        return Results.BadRequest(new ApiError("withdrawal_amount_invalid", "提现金额超过可提现余额"));
+                    }
+
+                    var store = await db.Stores.SingleAsync(x => x.Id == storeId, cancellationToken);
+                    var cardNumber = payoutAccountProtector.Unprotect(store.PayoutCardNumberProtected);
+                    if (string.IsNullOrWhiteSpace(store.PayoutAccountName) ||
+                        string.IsNullOrWhiteSpace(store.PayoutBankName) ||
+                        string.IsNullOrWhiteSpace(store.PayoutBankBranch) ||
+                        string.IsNullOrWhiteSpace(cardNumber))
+                    {
+                        return Results.BadRequest(new ApiError("payout_account_required", "请先完善提现账户信息"));
+                    }
+
+                    var now = DateTime.UtcNow;
+                    var record = new WithdrawalRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        StoreId = storeId,
+                        WithdrawalNumber = BuildWithdrawalNumber(now),
+                        Account = $"{store.PayoutBankName} · ****{cardNumber[^4..]}",
+                        PayoutAccountName = store.PayoutAccountName,
+                        PayoutBankName = store.PayoutBankName,
+                        PayoutBankBranch = store.PayoutBankBranch,
+                        PayoutCardNumberProtected = store.PayoutCardNumberProtected!,
+                        IdempotencyKey = idempotencyKey,
+                        AmountCents = request.AmountCents,
+                        Status = WithdrawalStatuses.PendingReview,
+                        CreatedAt = now,
+                        UpdatedAt = now
+                    };
+                    db.WithdrawalRecords.Add(record);
+                    db.AuditLogs.Add(CreateAudit(principal, "merchant.withdrawal.create", "WithdrawalRecord", record.Id.ToString(), record.WithdrawalNumber));
+                    await db.SaveChangesAsync(cancellationToken);
+                    if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+                    return Results.Ok(ToMerchantWithdrawalResponse(record));
+                });
+            }
+            finally
+            {
+                gate.Release();
+            }
+        });
+    }
+
+    private static string BuildWithdrawalNumber(DateTime now) =>
+        $"WD{now:yyyyMMddHHmmss}{Guid.NewGuid():N}"[..28];
+
+    private static object ToMerchantWithdrawalResponse(WithdrawalRecord record) => new
+    {
+        id = record.Id,
+        withdrawalNumber = record.WithdrawalNumber,
+        amountCents = record.AmountCents,
+        actualAmountCents = record.ActualAmountCents,
+        status = record.Status,
+        createdAt = record.CreatedAt,
+        reviewedAt = record.ReviewedAt,
+        completedAt = record.CompletedAt,
+        paymentVoucherUrl = record.PaymentVoucherUrl,
+        reviewComment = record.ReviewComment
+    };
+
+    private static void MapPayoutAccount(RouteGroupBuilder merchant)
+    {
+        merchant.MapGet("/payout-account", async (
+            AppDbContext db,
+            ClaimsPrincipal principal,
+            PayoutAccountProtector protector,
             CancellationToken cancellationToken) =>
         {
             var ctx = await ResolveMerchantAsync(db, principal, cancellationToken);
             if (ctx.User is null) return Results.Unauthorized();
             if (ctx.Store is null) return MerchantNotBound();
 
-            var orders = await db.BookingOrders.AsNoTracking()
-                .Where(x => x.StoreId == ctx.Store.Id && x.Status == OrderStatuses.Completed)
-                .ToListAsync(cancellationToken);
-            var withdrawals = await db.WithdrawalRecords.AsNoTracking()
-                .Where(x => x.StoreId == ctx.Store.Id &&
-                            (x.Status == WithdrawalStatuses.Approved || x.Status == WithdrawalStatuses.Completed))
-                .ToListAsync(cancellationToken);
-            var available = orders.Sum(x => x.TotalAmountCents) - withdrawals.Sum(x => x.AmountCents);
-            if (request.AmountCents <= 0 || request.AmountCents > available)
+            return Results.Ok(ToMerchantPayoutAccount(ctx.Store, protector));
+        });
+
+        merchant.MapPut("/payout-account", async (
+            MerchantPayoutAccountRequest request,
+            AppDbContext db,
+            ClaimsPrincipal principal,
+            PayoutAccountProtector protector,
+            CancellationToken cancellationToken) =>
+        {
+            var ctx = await ResolveMerchantAsync(db, principal, cancellationToken);
+            if (ctx.User is null) return Results.Unauthorized();
+            if (ctx.Store is null) return MerchantNotBound();
+
+            var accountName = (request.AccountName ?? string.Empty).Trim();
+            var bankName = (request.BankName ?? string.Empty).Trim();
+            var bankBranch = (request.BankBranch ?? string.Empty).Trim();
+            var cardNumber = new string((request.CardNumber ?? string.Empty).Where(char.IsDigit).ToArray());
+            var values = new[] { accountName, bankName, bankBranch, cardNumber };
+            var providedCount = values.Count(x => !string.IsNullOrWhiteSpace(x));
+            if (providedCount is > 0 and < 4)
             {
-                return Results.BadRequest(new ApiError("withdrawal_amount_invalid", "提现金额超过可提现余额"));
+                return Results.BadRequest(new ApiError("payout_account_incomplete", "开户名、开户银行、开户支行和卡号需要完整填写"));
+            }
+            if (providedCount == 4 &&
+                (accountName.Length > 100 || bankName.Length > 120 || bankBranch.Length > 200 || cardNumber.Length is < 12 or > 25))
+            {
+                return Results.BadRequest(new ApiError("payout_account_invalid", "提现账户信息不正确，请检查开户信息和银行卡号"));
             }
 
-            var record = new WithdrawalRecord
-            {
-                Id = Guid.NewGuid(),
-                StoreId = ctx.Store.Id,
-                Account = string.IsNullOrWhiteSpace(request.Account) ? ctx.Store.Name : request.Account.Trim(),
-                AmountCents = request.AmountCents,
-                Status = WithdrawalStatuses.PendingReview,
-                CreatedAt = DateTime.UtcNow,
-                UpdatedAt = DateTime.UtcNow
-            };
-            db.WithdrawalRecords.Add(record);
-            db.AuditLogs.Add(CreateAudit(principal, "merchant.withdrawal.create", "WithdrawalRecord", record.Id.ToString(), record.AmountCents.ToString()));
+            ctx.Store.PayoutAccountName = providedCount == 0 ? null : accountName;
+            ctx.Store.PayoutBankName = providedCount == 0 ? null : bankName;
+            ctx.Store.PayoutBankBranch = providedCount == 0 ? null : bankBranch;
+            ctx.Store.PayoutCardNumberProtected = providedCount == 0 ? null : protector.Protect(cardNumber);
+            ctx.Store.UpdatedAt = DateTime.UtcNow;
+            db.AuditLogs.Add(CreateAudit(principal, "merchant.payout_account.update", "Store", ctx.Store.Id.ToString(), bankName));
             await db.SaveChangesAsync(cancellationToken);
-            return Results.Ok(new
-            {
-                id = record.Id,
-                amountCents = record.AmountCents,
-                status = "审核中",
-                createdAt = FormatCn(record.CreatedAt)
-            });
+            return Results.Ok(ToMerchantPayoutAccount(ctx.Store, protector));
         });
     }
+
+    private static object ToMerchantPayoutAccount(Store store, PayoutAccountProtector protector) => new
+    {
+        accountName = store.PayoutAccountName ?? string.Empty,
+        bankName = store.PayoutBankName ?? string.Empty,
+        bankBranch = store.PayoutBankBranch ?? string.Empty,
+        cardNumber = protector.Unprotect(store.PayoutCardNumberProtected),
+        configured = !string.IsNullOrWhiteSpace(store.PayoutCardNumberProtected)
+    };
 
     private static void MapReviews(RouteGroupBuilder merchant)
     {
@@ -1561,9 +1713,7 @@ public static class MerchantEndpoints
                 cancelRule = extra.CancelRule,
                 joinRule = extra.JoinRule,
                 checkInNotice = extra.CheckInNotice,
-                cancelNotice = extra.CancelNotice,
-                autoAccept = extra.AutoAccept,
-                showPhone = extra.ShowPhone
+                cancelNotice = extra.CancelNotice
             });
         });
 
@@ -1613,9 +1763,7 @@ public static class MerchantEndpoints
                 CancelRule = request.CancelRule ?? existing.CancelRule,
                 JoinRule = existing.JoinRule,
                 CheckInNotice = existing.CheckInNotice,
-                CancelNotice = existing.CancelNotice,
-                AutoAccept = request.AutoAccept,
-                ShowPhone = request.ShowPhone
+                CancelNotice = existing.CancelNotice
             };
             await WriteJsonAsync(db, $"merchant_settings:{ctx.Store.Id}", extra, cancellationToken);
             db.AuditLogs.Add(CreateAudit(principal, "merchant.settings.update", "Store", ctx.Store.Id.ToString(), name));
@@ -1629,9 +1777,7 @@ public static class MerchantEndpoints
                 cancelRule = extra.CancelRule,
                 joinRule = extra.JoinRule,
                 checkInNotice = extra.CheckInNotice,
-                cancelNotice = extra.CancelNotice,
-                autoAccept = extra.AutoAccept,
-                showPhone = extra.ShowPhone
+                cancelNotice = extra.CancelNotice
             });
         });
 
@@ -2224,8 +2370,6 @@ public static class MerchantEndpoints
         public string? JoinRule { get; set; }
         public string? CheckInNotice { get; set; }
         public string? CancelNotice { get; set; }
-        public bool AutoAccept { get; set; } = true;
-        public bool ShowPhone { get; set; } = true;
     }
 
     public sealed class MerchantMessageSettingItem
@@ -2270,7 +2414,13 @@ public sealed record MerchantRoomRequest(
 
 public sealed record MerchantVerifyRequest(string? Code);
 
-public sealed record MerchantWithdrawalRequest(int AmountCents, string? Account);
+public sealed record MerchantWithdrawalRequest(int AmountCents, string? IdempotencyKey);
+
+public sealed record MerchantPayoutAccountRequest(
+    string? AccountName,
+    string? BankName,
+    string? BankBranch,
+    string? CardNumber);
 
 public sealed record MerchantReviewModerateRequest(string? Status, string? Comment = null);
 
@@ -2291,6 +2441,4 @@ public sealed record MerchantSettingsRequest(
     string? Phone,
     string? CheckIn,
     string? CheckOut,
-    string? CancelRule,
-    bool AutoAccept,
-    bool ShowPhone);
+    string? CancelRule);

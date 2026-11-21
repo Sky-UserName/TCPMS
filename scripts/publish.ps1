@@ -1,7 +1,9 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$ApiBaseUrl,
+    # 管理后台调用的接口地址。默认同源 /api/v1（Nginx 反代到后端），
+    # 这样服务器换 IP、换域名、上 HTTPS 都不用重新打包。
+    # 管理后台与 API 分域名部署时，传完整地址：-ApiBaseUrl "https://api.example.com/api/v1"
+    [string]$ApiBaseUrl = "/api/v1",
     [switch]$SkipNpmInstall
 )
 
@@ -43,10 +45,20 @@ if ([string]::IsNullOrWhiteSpace($ApiBaseUrl)) {
     throw "ApiBaseUrl cannot be empty."
 }
 
-$apiUri = $null
-if (-not [Uri]::TryCreate($ApiBaseUrl, [UriKind]::Absolute, [ref]$apiUri) -or
-    $apiUri.Scheme -notin @("http", "https")) {
-    throw "ApiBaseUrl must be an absolute http or https URL."
+$ApiBaseUrl = $ApiBaseUrl.Trim()
+$isRelativeBase = $ApiBaseUrl.StartsWith("/")
+if ($isRelativeBase) {
+    # 同源部署：只允许 /api/v1 这类以 / 开头的路径，不能带协议和域名。
+    if ($ApiBaseUrl.StartsWith("//")) {
+        throw "ApiBaseUrl 不能以 // 开头，同源部署请写 /api/v1。"
+    }
+}
+else {
+    $apiUri = $null
+    if (-not [Uri]::TryCreate($ApiBaseUrl, [UriKind]::Absolute, [ref]$apiUri) -or
+        $apiUri.Scheme -notin @("http", "https")) {
+        throw "ApiBaseUrl 要么是以 / 开头的同源路径（如 /api/v1），要么是完整的 http/https 地址。"
+    }
 }
 
 $null = Assert-Command "npm"
@@ -60,6 +72,16 @@ New-Item -ItemType Directory -Path $packageDir -Force | Out-Null
 
 $previousApiBaseUrl = $env:VITE_API_BASE_URL
 $env:VITE_API_BASE_URL = $ApiBaseUrl.TrimEnd("/")
+
+# esbuild 和 dotnet 都会往 TEMP 写临时文件；部分 Windows 环境系统 Temp 无写权限，
+# 构建会以 "remove C:\Users\...\Temp\esbuild-xxx: Access is denied" 中断。
+# 统一把 TEMP/TMP 指到项目内的 .tmp-build（已 gitignore），结束后还原。
+$buildTemp = Join-Path $root ".tmp-build"
+New-Item -ItemType Directory -Path $buildTemp -Force | Out-Null
+$previousTemp = $env:TEMP
+$previousTmp = $env:TMP
+$env:TEMP = $buildTemp
+$env:TMP = $buildTemp
 
 try {
     Push-Location (Join-Path $root "src/admin")
@@ -105,11 +127,29 @@ finally {
     else {
         $env:VITE_API_BASE_URL = $previousApiBaseUrl
     }
+    if ($null -eq $previousTemp) {
+        Remove-Item Env:TEMP -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:TEMP = $previousTemp
+    }
+    if ($null -eq $previousTmp) {
+        Remove-Item Env:TMP -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:TMP = $previousTmp
+    }
 }
 
 Write-Host ""
 Write-Host "Release complete."
 Write-Host "Directory: $packageDir"
 Write-Host "Archive: $zipPath"
+if ($isRelativeBase) {
+    Write-Host "Admin API: $ApiBaseUrl (同源，需由 Nginx 反代到后端)"
+}
+else {
+    Write-Host "Admin API: $ApiBaseUrl (跨域，记得配置后端 Cors__AllowedOrigins__0)"
+}
 Write-Host "Swagger UI: <API URL>/swagger"
 Write-Host "OpenAPI JSON: <API URL>/swagger/v1/swagger.json"

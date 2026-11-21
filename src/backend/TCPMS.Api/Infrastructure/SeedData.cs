@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -38,12 +39,15 @@ public static class SeedData
         await db.Database.EnsureCreatedAsync();
         await EnsureBookingOrderColumnsAsync(db);
         await EnsureAdminUserColumnsAsync(db);
+        await EnsureWithdrawalColumnsAsync(db);
         await SeedRegionsAsync(db);
 
         var roles = await SeedRolesAsync(db);
         await SeedAdminAsync(db, configuration, passwordHasher, roles);
         await SeedConfigurationAsync(db);
         await db.SaveChangesAsync();
+        // 老库里的占位品牌与已下线的「要点卡片」模块在这里一次性清理。
+        await NormalizeLegacyContentAsync(db);
 
         var seedDemoData = configuration?.GetValue<bool?>("Seed:DemoData") ?? false;
         if (seedDemoData && !await db.Stores.AnyAsync())
@@ -187,6 +191,119 @@ public static class SeedData
         }
     }
 
+    private static async Task EnsureWithdrawalColumnsAsync(AppDbContext db)
+    {
+        if (!db.Database.IsRelational()) return;
+
+        var connection = db.Database.GetDbConnection();
+        var openedHere = connection.State != System.Data.ConnectionState.Open;
+        if (openedHere) await connection.OpenAsync();
+
+        try
+        {
+            async Task<bool> ColumnExistsAsync(string tableName, string columnName)
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS " +
+                                      "WHERE LOWER(TABLE_SCHEMA) = LOWER(DATABASE()) " +
+                                      "AND LOWER(TABLE_NAME) = LOWER(@tableName) " +
+                                      "AND LOWER(COLUMN_NAME) = LOWER(@columnName)";
+                var tableParameter = command.CreateParameter();
+                tableParameter.ParameterName = "@tableName";
+                tableParameter.Value = tableName;
+                command.Parameters.Add(tableParameter);
+                var columnParameter = command.CreateParameter();
+                columnParameter.ParameterName = "@columnName";
+                columnParameter.Value = columnName;
+                command.Parameters.Add(columnParameter);
+                return Convert.ToInt32(await command.ExecuteScalarAsync()) > 0;
+            }
+
+            async Task<bool> IndexExistsAsync(string indexName)
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = "SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS " +
+                                      "WHERE LOWER(TABLE_SCHEMA) = LOWER(DATABASE()) " +
+                                      "AND LOWER(TABLE_NAME) = LOWER('WithdrawalRecords') " +
+                                      "AND LOWER(INDEX_NAME) = LOWER(@indexName)";
+                var parameter = command.CreateParameter();
+                parameter.ParameterName = "@indexName";
+                parameter.Value = indexName;
+                command.Parameters.Add(parameter);
+                return Convert.ToInt32(await command.ExecuteScalarAsync()) > 0;
+            }
+
+            var storeColumns = new[]
+            {
+                (Name: "PayoutAccountName", Definition: "varchar(100) NULL"),
+                (Name: "PayoutBankName", Definition: "varchar(120) NULL"),
+                (Name: "PayoutBankBranch", Definition: "varchar(200) NULL"),
+                (Name: "PayoutCardNumberProtected", Definition: "varchar(1200) NULL")
+            };
+            foreach (var column in storeColumns)
+            {
+                if (await ColumnExistsAsync("Stores", column.Name)) continue;
+                await using var command = connection.CreateCommand();
+                command.CommandText = $"ALTER TABLE `Stores` ADD COLUMN `{column.Name}` {column.Definition}";
+                await command.ExecuteNonQueryAsync();
+            }
+
+            var withdrawalColumns = new[]
+            {
+                (Name: "WithdrawalNumber", Definition: "varchar(32) NOT NULL DEFAULT ''"),
+                (Name: "PayoutAccountName", Definition: "varchar(100) NOT NULL DEFAULT ''"),
+                (Name: "PayoutBankName", Definition: "varchar(120) NOT NULL DEFAULT ''"),
+                (Name: "PayoutBankBranch", Definition: "varchar(200) NOT NULL DEFAULT ''"),
+                (Name: "PayoutCardNumberProtected", Definition: "varchar(1200) NOT NULL DEFAULT ''"),
+                (Name: "IdempotencyKey", Definition: "varchar(64) NULL"),
+                (Name: "ActualAmountCents", Definition: "int NULL"),
+                (Name: "PaymentVoucherUrl", Definition: "varchar(500) NULL"),
+                (Name: "PaymentReference", Definition: "varchar(120) NULL"),
+                (Name: "CompletedByAdminId", Definition: "char(36) NULL"),
+                (Name: "CompletedAt", Definition: "datetime(6) NULL")
+            };
+            foreach (var column in withdrawalColumns)
+            {
+                if (await ColumnExistsAsync("WithdrawalRecords", column.Name)) continue;
+                await using var command = connection.CreateCommand();
+                command.CommandText = $"ALTER TABLE `WithdrawalRecords` ADD COLUMN `{column.Name}` {column.Definition}";
+                await command.ExecuteNonQueryAsync();
+            }
+
+            await using (var updateNumbers = connection.CreateCommand())
+            {
+                updateNumbers.CommandText = "UPDATE `WithdrawalRecords` " +
+                                            "SET `WithdrawalNumber` = CONCAT('WD', UPPER(LEFT(REPLACE(CAST(`Id` AS char), '-', ''), 30))) " +
+                                            "WHERE `WithdrawalNumber` = ''";
+                await updateNumbers.ExecuteNonQueryAsync();
+            }
+
+            if (!await IndexExistsAsync("IX_WithdrawalRecords_WithdrawalNumber"))
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = "CREATE UNIQUE INDEX `IX_WithdrawalRecords_WithdrawalNumber` " +
+                                      "ON `WithdrawalRecords` (`WithdrawalNumber`)";
+                await command.ExecuteNonQueryAsync();
+            }
+            if (!await IndexExistsAsync("IX_WithdrawalRecords_StoreId_IdempotencyKey"))
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = "CREATE UNIQUE INDEX `IX_WithdrawalRecords_StoreId_IdempotencyKey` " +
+                                      "ON `WithdrawalRecords` (`StoreId`, `IdempotencyKey`)";
+                await command.ExecuteNonQueryAsync();
+            }
+
+            await using var migrateStatuses = connection.CreateCommand();
+            migrateStatuses.CommandText = "UPDATE `WithdrawalRecords` SET `Status` = 'Processing', `UpdatedAt` = UTC_TIMESTAMP(6) " +
+                                          "WHERE `Status` = 'Approved'";
+            await migrateStatuses.ExecuteNonQueryAsync();
+        }
+        finally
+        {
+            if (openedHere) await connection.CloseAsync();
+        }
+    }
+
     private static async Task<Dictionary<string, Role>> SeedRolesAsync(AppDbContext db)
     {
         var definitions = new[]
@@ -273,8 +390,8 @@ public static class SeedData
                 ("reviews", "评价管理", "star", "/pages/merchant/reviews"),
                 ("coupon", "优惠券管理", "document", "/pages/merchant/coupons"),
                 ("settings", "民宿设置", "settings", "/pages/merchant/settings"),
-                ("notice", "预定须知", "document", "/pages/merchant/notice"),
-                ("subscriptions", "订阅消息", "document", "/pages/merchant/messages")
+                ("subscriptions", "订阅消息", "document", "/pages/merchant/messages"),
+                ("notice", "预定须知", "document", "/pages/merchant/notice")
             };
             for (var index = 0; index < menuDefinitions.Length; index++)
             {
@@ -297,7 +414,12 @@ public static class SeedData
             propertyMenu.Route = "/pages/merchant/apply";
             propertyMenu.UpdatedAt = DateTime.UtcNow;
         }
-        if (!await db.PermissionMenus.AnyAsync(x => x.Key == "notice"))
+        // 兼容早于「预定须知」上线前初始化的老库，补插一条菜单。
+        // 注意：上面 13 条里已经含 notice，而 AnyAsync 只查数据库、查不到尚未 SaveChanges 的新增实体，
+        // 空库首次初始化时必须同时检查本地跟踪，否则会给同一个主键 Key 添加两次而抛 IdentityMap 冲突。
+        var hasNoticeMenu = await db.PermissionMenus.AnyAsync(x => x.Key == "notice") ||
+                            db.PermissionMenus.Local.Any(x => x.Key == "notice");
+        if (!hasNoticeMenu)
         {
             db.PermissionMenus.Add(new PermissionMenu
             {
@@ -952,17 +1074,9 @@ public static class SeedData
                     Kicker = "择居青旅服务协议",
                     Title = "让每一次入住，都有清晰的规则和可预期的服务",
                     UpdatedAt = $"更新日期：{updatedAt}",
-                    Highlights =
-                    [
-                        new PageHighlight { Icon = "location", Title = "位置权限原则", Tag = "非必需", Desc = "仅用于附近门店排序与推荐，拒绝授权仍可手动切换城市。" },
-                        new PageHighlight { Icon = "shield", Title = "身份证件严格脱敏加密", Tag = "AES-256", Desc = "实名信息仅用于入住核验与报备，页面统一脱敏展示。" },
-                        new PageHighlight { Icon = "wallet", Title = "直连清算与资金安全", Tag = "官方通道", Desc = "支付由微信官方渠道完成，平台不保存银行卡密码等敏感凭据。" }
-                    ],
                     Blocks =
                     [
                         new PageBlock { Type = "paragraph", Text = "欢迎使用择居青旅小程序。使用门店浏览、房型预订、支付、入住、退款和客服等服务前，请阅读并理解本协议。完成登录、勾选同意或继续使用服务，视为你已阅读并同意本协议。" },
-                        new PageBlock { Type = "heading", Text = "核心隐私与合规摘要" },
-                        new PageBlock { Type = "highlights" },
                         new PageBlock { Type = "heading", Text = "一、服务范围" },
                         new PageBlock { Type = "paragraph", Text = "平台提供多门店旅宿信息展示、房型预订、订单管理、支付退款申请、入住指引和官方客服入口。具体服务内容以页面实际展示和订单确认页为准。" },
                         new PageBlock { Type = "heading", Text = "二、预订与订单" },
@@ -980,15 +1094,8 @@ public static class SeedData
                     Kicker = "择居青旅隐私政策",
                     Title = "我们只为完成旅宿服务而使用必要信息",
                     UpdatedAt = $"更新日期：{updatedAt}",
-                    Highlights =
-                    [
-                        new PageHighlight { Icon = "info", Title = "目的明确", Desc = "只为完成预订与履约使用" },
-                        new PageHighlight { Icon = "location", Title = "位置可选", Desc = "拒绝定位仍可正常预订" },
-                        new PageHighlight { Icon = "shield", Title = "安全保护", Desc = "敏感信息加密与脱敏" }
-                    ],
                     Blocks =
                     [
-                        new PageBlock { Type = "highlights", Style = "cards" },
                         new PageBlock { Type = "heading", Text = "一、我们收集的信息" },
                         new PageBlock { Type = "paragraph", Text = "为完成登录、下单、支付、入住核验和售后服务，我们可能处理微信身份、手机号、入住人姓名、证件信息、订单信息和必要的设备及日志信息。" },
                         new PageBlock { Type = "heading", Text = "二、位置信息的使用" },
@@ -1025,6 +1132,9 @@ public static class SeedData
                 }
             ]
         };
+        // 登录页的第三个勾选项《第三方服务与会员注册条款》单独占一个选项卡，
+        // 内容同样由管理端「协议与条款」维护，小程序读 /pages/rule 时一并下发。
+        rulePage.Tabs.Add(BuildMembershipTab(updatedAt));
 
         var authPrivacyPage = new PageContentItem
         {
@@ -1073,7 +1183,236 @@ public static class SeedData
         await SeedManagedItemsAsync(db, "pages:rule", [rulePage]);
         await SeedManagedItemsAsync(db, "pages:auth-privacy", [authPrivacyPage]);
         await SeedManagedItemsAsync(db, "pages:service-contact", [serviceContactPage]);
+        // 已有库的 pages:rule 会整条跳过上面的种子写入，新增的选项卡需要单独补一次。
+        await EnsurePageTabsAsync(db, "rule", rulePage);
     }
+
+    /// <summary>
+    /// 会员注册条款选项卡：说明会员注册条件、权益、第三方服务与违约责任。
+    /// 与其它选项卡同一结构，管理端按 heading / paragraph 两类块编辑。
+    /// </summary>
+    private static PageTab BuildMembershipTab(string updatedAt) => new()
+    {
+        Key = "membership",
+        Label = "会员注册条款",
+        Kicker = "第三方服务与会员注册条款",
+        Title = "注册会员前，请先了解这些服务与责任约定",
+        UpdatedAt = $"更新日期：{updatedAt}",
+        Blocks =
+        [
+            new PageBlock { Type = "paragraph", Text = "本条款适用于你在择居青旅小程序注册会员、使用会员权益以及使用平台接入的第三方服务的场景。完成勾选并继续登录，即表示你已阅读并同意本条款。" },
+            new PageBlock { Type = "heading", Text = "一、会员注册与账号" },
+            new PageBlock { Type = "paragraph", Text = "你可以通过微信授权登录注册会员。注册时需提供真实有效的手机号与昵称，并保证账号由本人使用。账号内的订单、权益和积分不可转让、出借或出售。" },
+            new PageBlock { Type = "heading", Text = "二、会员权益" },
+            new PageBlock { Type = "paragraph", Text = "会员可享受订单查询、入住提醒、优惠活动和积分累积等权益。具体权益范围、有效期和使用限制以活动页面和订单确认页展示为准，平台可根据运营情况调整并在调整前公示。" },
+            new PageBlock { Type = "heading", Text = "三、第三方服务说明" },
+            new PageBlock { Type = "paragraph", Text = "平台接入微信登录、微信支付、订阅消息和高德地图等第三方服务，用于身份识别、支付结算、订单通知和门店定位。第三方服务由对应提供方独立运营，其个人信息处理规则以其官方说明为准。" },
+            new PageBlock { Type = "heading", Text = "四、会员义务与违约处理" },
+            new PageBlock { Type = "paragraph", Text = "你应遵守法律法规和平台规则，不得利用会员身份恶意刷单、倒卖房源、冒用他人信息或干扰平台正常运行。发生违规时，平台可采取限制会员权益、取消订单、暂停或终止账号等措施。" },
+            new PageBlock { Type = "heading", Text = "五、条款变更与终止" },
+            new PageBlock { Type = "paragraph", Text = "平台可根据法律法规和业务变化更新本条款，更新后会在小程序内公示。若你不同意变更内容，可以停止使用会员服务并申请注销账号；继续使用视为接受更新后的条款。" }
+        ]
+    };
+
+    /// <summary>
+    /// 老数据库里 pages:{key} 已存在时，种子逻辑会整条跳过。
+    /// 这里只补齐新增的选项卡，不动管理端已经改过的文案与排序。
+    /// </summary>
+    private static async Task EnsurePageTabsAsync(
+        AppDbContext db,
+        string pageKey,
+        PageContentItem template)
+    {
+        var item = await db.AdminManagedItems
+            .Where(x => x.ResourceType == $"pages:{pageKey}")
+            .OrderByDescending(x => x.UpdatedAt)
+            .FirstOrDefaultAsync();
+        if (item is null || string.IsNullOrWhiteSpace(item.DataJson))
+        {
+            return;
+        }
+
+        PageContentItem? page;
+        try
+        {
+            page = JsonSerializer.Deserialize<PageContentItem>(item.DataJson, WebJsonOptions);
+        }
+        catch (JsonException)
+        {
+            // 历史数据格式异常时不强行覆盖，留给管理端重新保存。
+            return;
+        }
+        if (page is null)
+        {
+            return;
+        }
+        page.Tabs ??= [];
+
+        var added = false;
+        foreach (var tab in template.Tabs)
+        {
+            if (page.Tabs.Any(x => string.Equals(x.Key, tab.Key, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+            page.Tabs.Add(tab);
+            added = true;
+        }
+        if (!added)
+        {
+            return;
+        }
+
+        item.DataJson = JsonSerializer.Serialize(page, WebJsonOptions);
+        item.UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>
+    /// 老库里仍然保存着早期占位品牌「TCPMS 智选旅宿」，协议页也还带着已下线的「要点卡片」模块。
+    /// 启动时就地清理一次：品牌统一为「择居青旅」，卡片模块从正文里移除。
+    /// 清理后数据里不再含旧品牌，后续启动不会重复改写管理端新编辑的内容。
+    /// </summary>
+    private static async Task NormalizeLegacyContentAsync(AppDbContext db)
+    {
+        var resourceTypes = new[] { "pages:rule", "pages:auth-privacy", "pages:service-contact", "articles" };
+        var items = await db.AdminManagedItems
+            .Where(x => resourceTypes.Contains(x.ResourceType))
+            .ToListAsync();
+
+        var changed = false;
+        foreach (var item in items)
+        {
+            if (string.IsNullOrWhiteSpace(item.DataJson))
+            {
+                continue;
+            }
+
+            JsonNode? node;
+            try
+            {
+                node = JsonNode.Parse(item.DataJson);
+            }
+            catch (Exception ex) when (ex is JsonException or ArgumentException)
+            {
+                // 结构异常的数据留给管理端处理，不在启动阶段强改。
+                continue;
+            }
+            if (node is null)
+            {
+                continue;
+            }
+
+            var before = node.ToJsonString(WebJsonOptions);
+            ReplaceLegacyBrand(node);
+            if (string.Equals(item.ResourceType, "pages:rule", StringComparison.OrdinalIgnoreCase))
+            {
+                RemoveHighlightModules(node);
+            }
+            var after = node.ToJsonString(WebJsonOptions);
+            if (string.Equals(before, after, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            item.DataJson = after;
+            item.UpdatedAt = DateTime.UtcNow;
+            changed = true;
+        }
+
+        if (changed)
+        {
+            await db.SaveChangesAsync();
+        }
+    }
+
+    private static void ReplaceLegacyBrand(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject obj:
+                foreach (var property in obj.ToList())
+                {
+                    if (property.Value is JsonValue value && value.TryGetValue<string>(out var text))
+                    {
+                        var replaced = ReplaceLegacyBrandText(text);
+                        if (!string.Equals(replaced, text, StringComparison.Ordinal))
+                        {
+                            obj[property.Key] = JsonValue.Create(replaced);
+                        }
+                    }
+                    else
+                    {
+                        ReplaceLegacyBrand(property.Value);
+                    }
+                }
+                break;
+            case JsonArray array:
+                foreach (var child in array)
+                {
+                    ReplaceLegacyBrand(child);
+                }
+                break;
+        }
+    }
+
+    private static string ReplaceLegacyBrandText(string text)
+    {
+        if (!text.Contains("TCPMS", StringComparison.Ordinal) &&
+            !text.Contains("欢迎使用 择居青旅", StringComparison.Ordinal))
+        {
+            return text;
+        }
+
+        // 先处理带固定后缀的组合词，避免只替换品牌名后留下“择居青旅 客服团队”这类多余空格。
+        return text
+            .Replace("TCPMS 智选旅宿", "择居青旅", StringComparison.Ordinal)
+            .Replace("TCPMS智选旅宿", "择居青旅", StringComparison.Ordinal)
+            .Replace("TCPMS 智选生活局", "择居青旅生活局", StringComparison.Ordinal)
+            .Replace("TCPMS 客服团队", "择居青旅客服团队", StringComparison.Ordinal)
+            .Replace("TCPMS 内容团队", "择居青旅内容团队", StringComparison.Ordinal)
+            .Replace("TCPMS ", "择居青旅", StringComparison.Ordinal)
+            .Replace("TCPMS", "择居青旅", StringComparison.Ordinal)
+            .Replace("欢迎使用 择居青旅", "欢迎使用择居青旅", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 移除协议页里的 highlights 正文块及对应的数据数组，
+    /// 顺手删掉只为引出卡片而存在的「核心隐私与合规摘要」小标题。
+    /// </summary>
+    private static void RemoveHighlightModules(JsonNode node)
+    {
+        if (node is not JsonObject page || page["tabs"] is not JsonArray tabs)
+        {
+            return;
+        }
+
+        foreach (var tab in tabs.OfType<JsonObject>())
+        {
+            if (tab["blocks"] is JsonArray blocks)
+            {
+                for (var index = blocks.Count - 1; index >= 0; index--)
+                {
+                    if (blocks[index] is not JsonObject block ||
+                        !string.Equals(block["type"]?.GetValue<string>(), "highlights", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    blocks.RemoveAt(index);
+                    if (index > 0 &&
+                        blocks[index - 1] is JsonObject previous &&
+                        string.Equals(previous["type"]?.GetValue<string>(), "heading", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(previous["text"]?.GetValue<string>(), "核心隐私与合规摘要", StringComparison.Ordinal))
+                    {
+                        blocks.RemoveAt(index - 1);
+                    }
+                }
+            }
+            tab.Remove("highlights");
+        }
+    }
+
+    private static readonly JsonSerializerOptions WebJsonOptions = new(JsonSerializerDefaults.Web);
 
     private static async Task SeedManagedItemsAsync(
         AppDbContext db,

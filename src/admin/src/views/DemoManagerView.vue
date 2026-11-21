@@ -123,13 +123,12 @@
 
       <div class="list-footer">
         <span>显示第 {{ filteredRows.length ? (page - 1) * pageSize + 1 : 0 }} 到 {{ Math.min(page * pageSize, filteredRows.length) }} 条记录，共 {{ filteredRows.length }} 条记录</span>
-        <el-pagination
+        <AdminPager
           v-model:current-page="page"
           v-model:page-size="pageSize"
           :page-sizes="[10, 20, 50]"
           layout="sizes, prev, pager, next, jumper"
           :total="filteredRows.length"
-          background
         />
       </div>
     </el-card>
@@ -177,6 +176,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleCheck, Delete, Edit, MoreFilled, Picture, Plus, Refresh, Search, Upload } from '@element-plus/icons-vue'
 import { del, get, post, put, uploadFile } from '../api'
 import { requestNotificationRefresh } from '../notifications'
+import AdminPager from '../components/AdminPager.vue'
 
 const props = defineProps({
   viewKey: { type: String, required: true }

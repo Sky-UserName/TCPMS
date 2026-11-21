@@ -16,7 +16,7 @@
         <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag :type="refundType(row.status)" effect="light">{{ refundLabel(row.status) }}</el-tag></template></el-table-column>
         <el-table-column label="操作" width="180" fixed="right"><template #default="{ row }"><el-button v-if="row.status === 'PendingReview'" type="primary" link @click="review(row, true)">通过</el-button><el-button v-if="row.status === 'PendingReview'" type="danger" link @click="review(row, false)">驳回</el-button><el-button link type="primary" @click="detail = row">查看</el-button></template></el-table-column>
       </el-table>
-      <div class="list-footer"><span>共 {{ refunds.length }} 条记录</span><el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="refunds.length" background /></div>
+      <div class="list-footer"><span>共 {{ refunds.length }} 条记录</span><AdminPager v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper" :total="refunds.length" /></div>
     </el-card>
     <el-dialog v-model="detailVisible" title="退款申请详情" width="520px"><div v-if="detail" class="refund-detail"><div class="detail-summary-grid"><div><small>退款单号</small><strong>{{ detail.refundNumber }}</strong></div><div><small>原订单</small><strong>{{ detail.orderNumber }}</strong></div><div><small>申请金额</small><strong class="price-text">{{ money(detail.amountCents) }}</strong></div><div><small>申请时间</small><strong>{{ formatDate(detail.createdAt) }}</strong></div></div><el-divider /><div class="reason-box"><small>退款原因</small><p>{{ detail.reason }}</p></div><div v-if="detail.reviewComment" class="reason-box"><small>审核备注</small><p>{{ detail.reviewComment }}</p></div></div></el-dialog>
   </div>
@@ -28,6 +28,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { formatDate, get, money, post } from '../api'
 import { requestNotificationRefresh } from '../notifications'
+import AdminPager from '../components/AdminPager.vue'
 
 const refunds = ref([])
 const loading = ref(false)

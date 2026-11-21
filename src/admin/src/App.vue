@@ -47,6 +47,8 @@ import MessageLogsView from './views/MessageLogsView.vue'
 import SubscriptionMessagesView from './views/SubscriptionMessagesView.vue'
 import AppCenterView from './views/AppCenterView.vue'
 import ReviewsView from './views/ReviewsView.vue'
+import LegalDocsView from './views/LegalDocsView.vue'
+import WithdrawalsView from './views/WithdrawalsView.vue'
 
 const activeView = ref('dashboard')
 // getToken 已过滤过期令牌；有令牌时先进入校验态，避免首帧就把后台外壳挂起来。
@@ -76,7 +78,7 @@ const views = {
   nearbyFacilities: DemoManagerView,
   regions: RegionManagerView,
   reviews: ReviewsView,
-  withdrawals: DemoManagerView,
+  withdrawals: WithdrawalsView,
   income: DemoManagerView,
   messages: MessagesView,
   messageLogs: MessageLogsView,
@@ -84,7 +86,8 @@ const views = {
   carousel: DemoManagerView,
   subscriptions: SubscriptionMessagesView,
   storeStaff: StoreStaffView,
-  permissionMenus: PermissionMenusView
+  permissionMenus: PermissionMenusView,
+  legalDocs: LegalDocsView
 }
 
 function handleLogin(payload) {
