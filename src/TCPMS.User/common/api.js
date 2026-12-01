@@ -1,5 +1,5 @@
 import { getApiToken, getBooking, logout, saveApiToken, saveOrders, upsertOrder } from './app-store.js'
-import { ALLOW_DEV_LOGIN, API_BASE_URL_OVERRIDE, DEFAULT_API_BASE_URL } from './env.js'
+import { ALLOW_DEV_LOGIN, API_BASE_URL_OVERRIDE, DEFAULT_API_BASE_URL, IS_LOCAL_API } from './env.js'
 import { isLoginRedirecting, setLoginRedirecting } from './auth-gate.js'
 // findStoreFallback / findRoomFallback 会用原型数据补字段，之前漏了这行导入，
 // 调用时直接抛 `demoRooms is not defined`，表现为提交订单、订单列表同步失败。
@@ -13,10 +13,16 @@ const resolveDefaultApiBaseUrl = () => {
 }
 
 const getApiBaseUrl = () => {
+	const fallback = resolveDefaultApiBaseUrl()
+	// 编译期已经指向线上域名时，不再读取本地存储的联调地址。
+	// 开发者工具里残留的 tcpms.apiBaseUrl（如 http://localhost:5180）会盖掉线上地址，
+	// 表现就是「.env 改了、包也重编了，请求还是打本地」。
+	// 只有编译到本机/局域网地址时才允许存储覆盖（真机调试换开发机 IP 用）。
+	if (!IS_LOCAL_API) return fallback
 	try {
-		return uni.getStorageSync('tcpms.apiBaseUrl') || resolveDefaultApiBaseUrl()
+		return uni.getStorageSync('tcpms.apiBaseUrl') || fallback
 	} catch (error) {
-		return resolveDefaultApiBaseUrl()
+		return fallback
 	}
 }
 

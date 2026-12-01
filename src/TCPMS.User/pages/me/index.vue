@@ -18,8 +18,8 @@
 		</view>
 
 		<view class="me-panel order-panel">
-			<view class="me-panel-heading"><view class="me-heading-title"><text>我的订单</text><text class="me-heading-caption">{{ ordersSyncError ? '同步失败' : '实时同步' }}</text></view><view @tap="goOrders('all')"><text>查看更多</text><ProtoIcon name="chevron-right" :size="22" /></view></view>
-			<view class="me-order-summary"><view><text class="me-order-total">{{ orders.length }}</text><text>笔订单</text></view><text>{{ ordersSyncError ? '当前显示本机缓存' : '状态实时更新，入住更安心' }}</text></view>
+			<view class="me-panel-heading"><view class="me-heading-title"><text>我的订单</text><text class="me-heading-caption">{{ !loggedIn ? '登录后同步' : (ordersSyncError ? '同步失败' : '实时同步') }}</text></view><view @tap="goOrders('all')"><text>查看更多</text><ProtoIcon name="chevron-right" :size="22" /></view></view>
+			<view class="me-order-summary"><view><text class="me-order-total">{{ orders.length }}</text><text>笔订单</text></view><text>{{ !loggedIn ? '登录后查看你的预订与入住记录' : (ordersSyncError ? '当前显示本机缓存' : '状态实时更新，入住更安心') }}</text></view>
 			<view class="me-order-grid">
 				<view v-for="item in orderShortcuts" :key="item.key" class="me-order-entry" @tap="goOrders(item.key)">
 					<view class="me-order-icon"><ProtoIcon :name="item.icon" :size="36" /></view>
@@ -253,7 +253,12 @@
 				this.profile = getProfile()
 				this.loggedIn = isLoggedIn()
 				this.avatar = this.profile.avatar || prototypeImages.avatar
-				this.orders = Array.isArray(remoteOrders) ? remoteOrders : getOrders()
+				// 与订单列表页保持一致：未登录不展示任何订单。
+				// 本机可能残留上一个账号的订单缓存，直接读出来会变成「没登录却有 4 笔订单」。
+				this.orders = this.loggedIn
+					? (Array.isArray(remoteOrders) ? remoteOrders : getOrders())
+					: []
+				if (!this.loggedIn) this.ordersSyncError = false
 				this.merchant = getMerchantProfile()
 				this.guests = getGuests()
 				this.orderShortcuts = [

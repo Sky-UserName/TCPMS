@@ -15,6 +15,7 @@
 从 [docs/README.md](docs/README.md) 开始。主要文档：
 
 - [项目总览](docs/PROJECT_OVERVIEW.md)
+- [用户流程说明](docs/USER_FLOW.md)
 - [小程序前端开发指南](docs/FRONTEND_GUIDE.md)
 - [开发、联调与部署](docs/DEVELOPMENT.md)
 - [后端接口契约摘要](docs/BACKEND_API.md)

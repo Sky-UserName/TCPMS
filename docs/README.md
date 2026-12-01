@@ -7,6 +7,7 @@
 | 目标 | 文档 |
 | --- | --- |
 | 快速理解项目 | [项目总览](PROJECT_OVERVIEW.md) |
+| 查看用户操作流程 | [用户流程说明](USER_FLOW.md) |
 | 开发小程序页面 | [前端开发指南](FRONTEND_GUIDE.md) |
 | 本地启动和发布 | [开发与部署](DEVELOPMENT.md) |
 | 对接后端接口 | [接口使用说明](API_USAGE.md) |

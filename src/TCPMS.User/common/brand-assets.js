@@ -1,9 +1,12 @@
 // 品牌 logo 与必要的品牌图片统一由后端托管（GET /brand/...）。
 // 小程序包里只保留一份同名的本地副本作为兜底：即使重新打包时产物漏拷或服务器临时不可用，
 // 页面也不会出现空白图；打包体积也不会再被这些大图拖大。
-import { EFFECTIVE_API_BASE_URL } from './env.js'
+import { EFFECTIVE_API_BASE_URL, IS_LOCAL_API } from './env.js'
 
 const readStoredBaseUrl = () => {
+	// 与接口地址同一规则：编译到线上域名时忽略本地存储的历史联调地址，
+	// 避免「接口打线上、图片还去请求 localhost」。
+	if (!IS_LOCAL_API) return ''
 	try {
 		return uni.getStorageSync('tcpms.apiBaseUrl') || ''
 	} catch (error) {

@@ -1,4 +1,5 @@
 import { demoOrders, demoRooms, demoStores, prototypeImages } from './prototype.js'
+import { ALLOW_DEMO_DATA } from './env.js'
 
 const storageKeys = {
 	auth: 'tcpms.auth',
@@ -246,6 +247,10 @@ export const saveApiToken = (token) => write(storageKeys.apiToken, token || '')
 export const logout = () => {
 	write(storageKeys.auth, false)
 	write(storageKeys.apiToken, '')
+	// 订单与评价属于账号私有数据：退出后必须清掉，
+	// 否则下一个人（或未登录状态）还能在个人中心看到上一个账号的订单数量。
+	write(storageKeys.orders, [])
+	write(storageKeys.reviews, [])
 	return saveProfile({ ...defaultProfile, loggedIn: false })
 }
 
@@ -254,7 +259,10 @@ export const getGuests = () => read(storageKeys.guests, [])
 
 export const saveGuests = (guests) => write(storageKeys.guests, guests)
 
-export const getOrders = () => read(storageKeys.orders, demoOrders).map((order) => ({
+// 演示订单只在 VITE_ALLOW_DEMO=true（本机联调）时兜底。
+// 线上构建 ALLOW_DEMO_DATA=false，未登录或没有缓存时必须返回空，
+// 否则个人中心会凭空显示 4 笔演示订单，看起来像「没登录却有订单」。
+export const getOrders = () => read(storageKeys.orders, ALLOW_DEMO_DATA ? demoOrders : []).map((order) => ({
 	...order,
 	hasReview: order.hasReview === true || hasOrderReview(order.id)
 }))
