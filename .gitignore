@@ -1,22 +1,41 @@
-# .NET build output
+# ============================================================
+# 择居青旅（TCPMS）仓库忽略规则
+# 原则：源码 / 文档 / 配置模板入库；依赖、构建产物、本机状态、密钥一律排除。
+# 注意：忽略规则按顺序生效，后面的取反（!）会覆盖前面的排除，请谨慎新增。
+# ============================================================
+
+# ---------- 依赖 ----------
+**/node_modules/
+
+# ---------- 构建产物 ----------
+# .NET
 **/bin/
 **/obj/
-
-# Node dependencies and build output
-**/node_modules/
+# 前端
 **/dist/
 **/.vite/
 **/.cache-region/
 src/admin/.cache/
 coverage/
+*.tsbuildinfo
+# uni-app / HBuilderX 编译输出
+**/unpackage/
+**/.hbuilderx/
+# 小程序目录由 HBuilderX 直接编译，依赖来自 IDE 内置的 uniapp-cli-vite。
+# 这里的 package.json / vite.config.js 是 scripts/build-miniapp.ps1 构建时临时生成的，
+# 不是真实依赖清单，入库会误导后续 npm install，故排除。
+src/TCPMS.User/package.json
+src/TCPMS.User/package-lock.json
+src/TCPMS.User/vite.config.js
 
-# Local logs and generated exports
+# ---------- 日志与导出 ----------
 .run-logs/
 output/
 release/
 *.log
 *.zip
 
+# ---------- 本机临时状态 ----------
 # 本机构建缓存（npm/dotnet 的 TEMP 会指到这里，含大量 node 编译缓存）
 .tmp-build/
 *.tmp-build-dispose/
@@ -24,18 +43,24 @@ release/
 # 后端运行时目录：DataProtection-Keys 加密商家银行卡号，丢失会导致已存数据无法解密，
 # 属于服务器本地状态，绝不入库；证书/密钥文件同理。
 src/backend/TCPMS.Api/App_Data/
-
-# Runtime uploads and local assistant data
+# 用户上传的图片/附件，属于运行时数据
 src/backend/TCPMS.Api/wwwroot/uploads/
+# 本地助手缓存与工作记忆
 .workbuddy/
 
-# Local configuration and secrets
+# ---------- 环境变量与密钥 ----------
+# 通用环境变量
 .env
 .env.*
 !.env.example
-**/appsettings.Local.json
+# 小程序本机环境配置：地址、开关随开发机/发布环境变化，不入库；模板入库
+src/TCPMS.User/.env
+src/TCPMS.User/.env.*
+!src/TCPMS.User/.env.example
+
 # 后端配置文件含数据库口令、JWT 密钥、微信 AppSecret / APIv3 Key，一律不入库。
 # 模板见 src/backend/TCPMS.Api/appsettings.example.json
+**/appsettings.Local.json
 src/backend/TCPMS.Api/appsettings.json
 src/backend/TCPMS.Api/appsettings.Development.json
 src/backend/TCPMS.Api/appsettings.Production.json
@@ -46,19 +71,18 @@ src/backend/TCPMS.Api/appsettings.Production.json
 **/pub_key*.pem
 **/*.p12
 
-# IDE and OS files
+# ---------- IDE 与操作系统 ----------
 .idea/
 .vscode/
 .vs/
-*.user
-!src/TCPMS.User/
-!src/TCPMS.User/**
-# 小程序本机环境配置：地址、开关随开发机/发布环境变化，不入库。
-src/TCPMS.User/.env
-src/TCPMS.User/.env.*
-!src/TCPMS.User/.env.example
-src/TCPMS.User/**/*.user
-src/TCPMS.User/unpackage/
+# 只排除 Visual Studio 的用户级文件；不要写 *.user，
+# 否则在 Windows（大小写不敏感）下会误伤小程序目录 src/TCPMS.User
+*.csproj.user
+*.vbproj.user
 *.suo
+*.userprefs
+
+# ---------- 系统垃圾文件 ----------
 Thumbs.db
 Desktop.ini
+.DS_Store
