@@ -234,10 +234,25 @@
       @closed="destroyMap"
     >
       <div class="map-picker">
-        <div class="map-search">
-          <el-input v-model="mapForm.keyword" clearable placeholder="搜索地址，例如：广州市越秀区北京路" :prefix-icon="Search" @keyup.enter="searchAddress()" />
-          <el-input v-model="mapForm.searchCity" clearable class="map-city-input" placeholder="城市（可选）" />
-          <el-button type="primary" :loading="mapDialog.searching" @click="searchAddress()">搜索</el-button>
+        <div class="map-search-wrap">
+          <div class="map-search">
+            <el-input v-model="mapForm.keyword" clearable placeholder="搜索门店名称或地址，例如：一居一舍 / 北京路33号" :prefix-icon="Search" @keyup.enter="searchAddress()" />
+            <el-input v-model="mapForm.searchCity" clearable class="map-city-input" placeholder="城市（可选）" />
+            <el-button type="primary" :loading="mapDialog.searching" @click="searchAddress()">搜索</el-button>
+          </div>
+          <div v-if="mapDialog.results.length" class="map-results">
+            <div class="map-results-head">共 {{ mapDialog.results.length }} 个匹配地点，点击选用</div>
+            <button
+              v-for="(item, index) in mapDialog.results"
+              :key="item.poiId || index"
+              type="button"
+              class="map-result-item"
+              @click="pickCandidate(item)"
+            >
+              <span class="map-result-name">{{ item.name }}</span>
+              <span class="map-result-address">{{ item.province }}{{ item.city }}{{ item.district }}{{ item.address }}</span>
+            </button>
+          </div>
         </div>
         <div class="map-canvas-wrap">
           <div ref="mapContainer" class="map-canvas"></div>
@@ -293,7 +308,7 @@ const storeTabs = [
   { key: 'rejected', label: '已拒绝' }
 ]
 const dialog = reactive({ visible: false, mode: 'create', saving: false })
-const mapDialog = reactive({ visible: false, loading: false, searching: false, error: '' })
+const mapDialog = reactive({ visible: false, loading: false, searching: false, error: '', results: [] })
 const form = reactive(emptyForm())
 const roomImages = ref([])
 const assetFields = [
@@ -628,6 +643,7 @@ function openMapPicker() {
   })
   mapDialog.error = ''
   mapDialog.loading = false
+  mapDialog.results = []
   mapDialog.visible = true
 }
 function initMap() {
@@ -650,6 +666,7 @@ function initMap() {
       maxZoom: 18
     }).addTo(mapInstance)
     mapInstance.on('click', (event) => {
+      mapDialog.results = []
       applyPoint(event.latlng.lat, event.latlng.lng, { reverse: true })
     })
     if (hasPoint) placeMarker(mapForm.latitude, mapForm.longitude)
@@ -663,6 +680,7 @@ function initMap() {
   })
 }
 function destroyMap() {
+  mapDialog.results = []
   if (mapSyncTimer) {
     window.clearTimeout(mapSyncTimer)
     mapSyncTimer = null
@@ -680,6 +698,7 @@ function placeMarker(latitude, longitude) {
     mapMarker = L.marker([latitude, longitude], { draggable: true, icon: mapPinIcon }).addTo(mapInstance)
     mapMarker.on('dragend', () => {
       const position = mapMarker.getLatLng()
+      mapDialog.results = []
       applyPoint(position.lat, position.lng, { reverse: true })
     })
     return
@@ -699,28 +718,68 @@ function applyPoint(latitude, longitude, options = {}) {
 async function searchAddress(options = {}) {
   const keyword = mapForm.keyword.trim()
   if (!keyword) {
-    if (!options.silent) ElMessage.warning('请输入要搜索的地址')
+    if (!options.silent) ElMessage.warning('请输入门店名称或地址')
     return
   }
   mapDialog.searching = true
   mapDialog.error = ''
+  mapDialog.results = []
   try {
-    const result = await post('/admin/geo/geocode', { address: keyword, city: mapForm.searchCity.trim() || null })
-    if (result?.latitude == null || result?.longitude == null) throw new Error('未找到匹配地址，换个关键词再试试')
-    mapForm.address = result.address || keyword
-    mapForm.province = result.province || mapForm.province
-    mapForm.city = result.city || mapForm.city
-    mapForm.district = result.district || mapForm.district
-    applyPoint(result.latitude, result.longitude)
-    if (mapInstance) {
-      mapInstance.setView([Number(result.latitude), Number(result.longitude)], 16)
+    // 打开弹窗时的自动定位（门店还没有坐标）沿用地址解析：只要一个落点，不弹候选列表。
+    if (options.silent) {
+      const result = await post('/admin/geo/geocode', { address: keyword, city: mapForm.searchCity.trim() || null })
+      if (result?.latitude == null || result?.longitude == null) return
+      mapForm.address = result.address || keyword
+      mapForm.province = result.province || mapForm.province
+      mapForm.city = result.city || mapForm.city
+      mapForm.district = result.district || mapForm.district
+      applyPoint(result.latitude, result.longitude)
+      if (mapInstance) mapInstance.setView([Number(result.latitude), Number(result.longitude)], 16)
+      return
     }
-    if (!options.silent) ElMessage.success('已定位到搜索结果')
+    // 手动搜索走 POI 关键词检索（等价于高德 App 搜索框）：店名、民宿名、楼栋名都能命中，
+    // 纯门牌地址由后端自动退回地理编码，老用法不受影响。
+    const list = await post('/admin/geo/search', { keywords: keyword, city: mapForm.searchCity.trim() || null })
+    const candidates = (Array.isArray(list) ? list : [])
+      .filter((item) => item && item.latitude != null && item.longitude != null)
+    if (!candidates.length) throw new Error('没有找到匹配的地点，换个关键词，或直接在地图上拖动图钉选点')
+    // 只有一条结果时直接落点，保留"输完就定位"的旧手感；多条时让管理员自己挑。
+    if (candidates.length === 1) {
+      pickCandidate(candidates[0])
+      return
+    }
+    mapDialog.results = candidates
   } catch (error) {
-    mapDialog.error = error.message || '地址解析失败'
+    if (!options.silent) mapDialog.error = error.message || '搜索失败，请稍后重试'
   } finally {
     mapDialog.searching = false
   }
+}
+// POI 的 address 常只有门牌（"航空路33号"），拼上省市区才是门店要保存的完整地址。
+function composePoiAddress(item) {
+  const detail = String(item.address || '').trim()
+  let prefix = ''
+  ;[item.province, item.city, item.district].forEach((raw) => {
+    const value = String(raw || '').trim()
+    if (!value || prefix.endsWith(value) || detail.startsWith(value)) return
+    prefix += value
+  })
+  return `${prefix}${detail}` || String(item.name || '').trim()
+}
+function pickCandidate(item) {
+  if (!item) return
+  const latitude = round6(item.latitude)
+  const longitude = round6(item.longitude)
+  if (latitude == null || longitude == null) return
+  mapForm.address = composePoiAddress(item)
+  mapForm.province = item.province || mapForm.province
+  mapForm.city = item.city || mapForm.city
+  mapForm.district = item.district || mapForm.district
+  // 名称和坐标已经有了，不必再逆地理编码覆盖一次。
+  applyPoint(latitude, longitude)
+  if (mapInstance) mapInstance.setView([latitude, longitude], 16)
+  mapDialog.results = []
+  mapDialog.error = ''
 }
 async function reverseLookup() {
   if (mapForm.latitude == null || mapForm.longitude == null) return
@@ -764,6 +823,7 @@ function confirmMapPicker() {
   if (mapForm.city) form.city = mapForm.city
   if (mapForm.district) form.district = mapForm.district
   if (regionChanged) form.regionPath = findRegionPathByLabels(form.province, form.city, form.district)
+  mapDialog.results = []
   mapDialog.visible = false
   ElMessage.success('已填入选点位置，保存门店后生效')
 }
@@ -827,6 +887,13 @@ onBeforeUnmount(() => {
 .map-search{display:flex;gap:8px;align-items:center}
 .map-search :deep(.el-input){flex:1}
 .map-city-input{max-width:170px}
+.map-search-wrap{position:relative;z-index:700}
+.map-results{position:absolute;top:calc(100% + 6px);right:0;left:0;max-height:232px;overflow:auto;padding:4px;border:1px solid var(--admin-border);border-radius:10px;background:#fff;box-shadow:0 12px 28px rgba(15,23,32,.14)}
+.map-results-head{padding:6px 10px;color:var(--admin-muted);font-size:11px}
+.map-result-item{display:flex;flex-direction:column;gap:3px;width:100%;padding:8px 10px;border:0;border-radius:8px;background:transparent;text-align:left;cursor:pointer}
+.map-result-item:hover{background:var(--admin-surface-soft)}
+.map-result-name{color:var(--text-primary);font-size:13px;font-weight:500;line-height:1.4}
+.map-result-address{color:var(--admin-muted);font-size:11px;line-height:1.4}
 .map-canvas-wrap{position:relative;overflow:hidden;border:1px solid var(--admin-border);border-radius:10px;background:var(--admin-surface-soft)}
 .map-canvas{width:100%;height:360px}
 .map-canvas :deep(.leaflet-container){font:inherit}

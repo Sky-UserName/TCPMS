@@ -81,6 +81,24 @@ public sealed record GeocodeRequest(string Address, string? City);
 public sealed record ReverseGeocodeRequest(decimal Longitude, decimal Latitude);
 
 /// <summary>
+/// 后台选点搜索：关键词命中 POI（店铺、民宿、楼栋），城市只作偏好。
+/// </summary>
+public sealed record PlaceSearchRequest(string Keywords, string? City = null);
+
+/// <summary>
+/// 选点搜索结果。同一关键词常有多条（同名分店、楼栋内多户），交给管理员自己点选。
+/// </summary>
+public sealed record PlaceCandidateResponse(
+    string? PoiId,
+    string Name,
+    string? Address,
+    decimal Longitude,
+    decimal Latitude,
+    string? Province,
+    string? City,
+    string? District);
+
+/// <summary>
 /// 管理端地图选点用的地址解析结果，只返回数据，不修改门店。
 /// </summary>
 public sealed record GeoLookupResponse(

@@ -87,6 +87,57 @@ public static class AdminEndpoints
             }
         });
 
+        admin.MapPost("/geo/search", async (
+            PlaceSearchRequest request,
+            AmapService amapService,
+            ClaimsPrincipal principal,
+            CancellationToken cancellationToken) =>
+        {
+            if (!CanManageStoreProfile(principal))
+            {
+                return Results.Forbid();
+            }
+            if (string.IsNullOrWhiteSpace(request.Keywords))
+            {
+                return Results.BadRequest(new ApiError("keywords_required", "搜索关键词不能为空"));
+            }
+
+            var keywords = request.Keywords.Trim();
+            try
+            {
+                // 先按 POI 关键词检索（等价于高德 App 搜索框），店名/民宿名/楼栋名都能命中。
+                var places = await amapService.SearchPlacesAsync(keywords, request.City, cancellationToken);
+                if (places.Count > 0)
+                {
+                    return Results.Ok(places
+                        .Select(x => new PlaceCandidateResponse(
+                            x.PoiId, x.Name, x.Address, x.Longitude, x.Latitude, x.Province, x.City, x.District))
+                        .ToList());
+                }
+
+                // 没有 POI 命中（纯门牌地址、道路名）时退回地理编码，保证"只输地址"的老用法不失效。
+                var geocode = await amapService.GeocodeAsync(keywords, request.City, cancellationToken);
+                if (geocode is null) return Results.Ok(Array.Empty<PlaceCandidateResponse>());
+
+                return Results.Ok(new[]
+                {
+                    new PlaceCandidateResponse(
+                        geocode.PoiId,
+                        string.IsNullOrWhiteSpace(geocode.FormattedAddress) ? keywords : geocode.FormattedAddress!,
+                        geocode.FormattedAddress,
+                        geocode.Longitude,
+                        geocode.Latitude,
+                        geocode.Province,
+                        geocode.City,
+                        geocode.District)
+                });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Json(new ApiError("amap_unavailable", ex.Message), statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        });
+
         admin.MapPost("/geo/reverse", async (
             ReverseGeocodeRequest request,
             AmapService amapService,
