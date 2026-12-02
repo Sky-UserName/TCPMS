@@ -76,6 +76,8 @@ public static class MerchantEndpoints
                 x => x.StoreId == ctx.Store.Id &&
                      x.Status == OrderStatuses.PaidPendingVerification,
                 cancellationToken);
+            var openIdClaim = principal.FindFirstValue("openid") ?? ctx.User.OpenId;
+            var storeCount = await OwnedStores(db, openIdClaim, ctx.User.PhoneNumber).CountAsync(cancellationToken);
             return Results.Ok(new
             {
                 enabled = ctx.Store.Status == StoreStatuses.Active,
@@ -85,6 +87,7 @@ public static class MerchantEndpoints
                 role = "店主",
                 roomCount,
                 pendingOrderCount,
+                storeCount,
                 city = ctx.Store.City,
                 address = ctx.Store.Address,
                 coverImage = ctx.Store.CoverImageUrl ?? ctx.Store.DoorImageUrl ?? string.Empty,
@@ -92,19 +95,118 @@ public static class MerchantEndpoints
             });
         });
 
+        // 商家名下的民宿列表：一个微信账号可以有多家，个人中心的门店下拉和民宿列表页都靠它。
+        merchant.MapGet("/stores", async (
+            AppDbContext db,
+            ClaimsPrincipal principal,
+            CancellationToken cancellationToken) =>
+        {
+            var userId = GetUserId(principal);
+            if (userId is null) return Results.Unauthorized();
+            var user = await db.WxUsers.AsNoTracking()
+                .SingleOrDefaultAsync(x => x.Id == userId.Value, cancellationToken);
+            if (user is null) return Results.Unauthorized();
+
+            var openId = principal.FindFirstValue("openid") ?? user.OpenId;
+            var stores = await OwnedStores(db, openId, user.PhoneNumber)
+                .OrderBy(x => x.SortOrder)
+                .ThenBy(x => x.CreatedAt)
+                .ToListAsync(cancellationToken);
+            var storeIds = stores.Select(x => x.Id).ToList();
+            var roomCounts = storeIds.Count == 0
+                ? []
+                : await db.RoomTypes.AsNoTracking()
+                    .Where(x => storeIds.Contains(x.StoreId))
+                    .GroupBy(x => x.StoreId)
+                    .Select(group => new { StoreId = group.Key, Count = group.Count() })
+                    .ToListAsync(cancellationToken);
+            var roomCountMap = roomCounts.ToDictionary(x => x.StoreId, x => x.Count);
+
+            var currentStoreId = user.CurrentStoreId is { } selected && storeIds.Contains(selected)
+                ? selected
+                : stores.FirstOrDefault()?.Id;
+
+            return Results.Ok(new
+            {
+                currentStoreId,
+                stores = stores.Select(store => new
+                {
+                    id = store.Id,
+                    name = store.Name,
+                    status = ToStoreStatus(store.Status),
+                    statusLabel = store.Status == StoreStatuses.Active
+                        ? "审核成功"
+                        : store.Status == StoreStatuses.PendingReview ? "审核中" : "审核未通过",
+                    city = store.City ?? string.Empty,
+                    address = store.StandardAddress ?? store.Address ?? string.Empty,
+                    coverImage = store.CoverImageUrl ?? store.DoorImageUrl ?? string.Empty,
+                    ownerName = store.OwnerName ?? string.Empty,
+                    roomCount = roomCountMap.TryGetValue(store.Id, out var count) ? count : 0,
+                    createdAt = store.CreatedAt,
+                    isCurrent = currentStoreId == store.Id
+                }).ToList()
+            });
+        });
+
+        // 切换当前管理的门店：商家端其余接口都按「当前门店」取数，切完立即生效。
+        merchant.MapPost("/stores/active", async (
+            SetActiveStoreRequest request,
+            AppDbContext db,
+            ClaimsPrincipal principal,
+            CancellationToken cancellationToken) =>
+        {
+            var userId = GetUserId(principal);
+            if (userId is null) return Results.Unauthorized();
+            var user = await db.WxUsers.SingleOrDefaultAsync(x => x.Id == userId.Value, cancellationToken);
+            if (user is null) return Results.Unauthorized();
+
+            var openId = principal.FindFirstValue("openid") ?? user.OpenId;
+            var store = await OwnedStores(db, openId, user.PhoneNumber)
+                .FirstOrDefaultAsync(x => x.Id == request.StoreId, cancellationToken);
+            if (store is null)
+            {
+                return Results.BadRequest(new ApiError("store_not_found", "门店不存在或不属于当前账号"));
+            }
+
+            user.CurrentStoreId = store.Id;
+            user.UpdatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync(cancellationToken);
+            return Results.Ok(new
+            {
+                storeId = store.Id,
+                storeName = store.Name,
+                status = ToStoreStatus(store.Status)
+            });
+        });
+
         merchant.MapGet("/application", async (
+            Guid? storeId,
             AppDbContext db,
             ClaimsPrincipal principal,
             CancellationToken cancellationToken) =>
         {
             var ctx = await ResolveMerchantAsync(db, principal, cancellationToken);
             if (ctx.User is null) return Results.Unauthorized();
-            if (ctx.Store is null)
+
+            var store = ctx.Store;
+            if (storeId.HasValue)
+            {
+                var openId = principal.FindFirstValue("openid") ?? ctx.User.OpenId;
+                store = await OwnedStores(db, openId, ctx.User.PhoneNumber)
+                    .FirstOrDefaultAsync(x => x.Id == storeId.Value, cancellationToken);
+                if (store is null)
+                {
+                    return Results.NotFound(new ApiError("store_not_found", "门店不存在或不属于当前账号"));
+                }
+            }
+
+            if (store is null)
             {
                 return Results.Ok(new
                 {
                     exists = false,
                     status = "unapplied",
+                    storeId = (Guid?)null,
                     name = string.Empty,
                     ownerName = ctx.User.Nickname ?? string.Empty,
                     ownerPhone = ctx.User.PhoneNumber ?? string.Empty,
@@ -125,7 +227,7 @@ public static class MerchantEndpoints
                 });
             }
 
-            return Results.Ok(ToApplicationResponse(ctx.Store));
+            return Results.Ok(ToApplicationResponse(store));
         });
 
         merchant.MapPost("/application", async (
@@ -144,13 +246,34 @@ public static class MerchantEndpoints
             }
 
             var openId = principal.FindFirstValue("openid") ?? ctx.User.OpenId;
-            var store = ctx.Store;
+            Store? store;
+            if (request.StoreId.HasValue)
+            {
+                // 编辑指定门店：必须属于当前账号，避免通过传参改到别人的门店。
+                store = await OwnedStores(db, openId, ctx.User.PhoneNumber)
+                    .FirstOrDefaultAsync(x => x.Id == request.StoreId.Value, cancellationToken);
+                if (store is null)
+                {
+                    return Results.BadRequest(new ApiError("store_not_found", "门店不存在或不属于当前账号"));
+                }
+            }
+            else if (request.CreateNew)
+            {
+                store = null;
+            }
+            else
+            {
+                // 未指定门店且不是新建：沿用旧逻辑（首次创建 / 更新当前门店）。
+                store = ctx.Store;
+            }
+
+            var isNewStore = store is null;
             if (store is null)
             {
                 store = new Store
                 {
                     Id = Guid.NewGuid(),
-                    Code = $"WX-{ctx.User.Id:N}",
+                    Code = await NextStoreCodeAsync(db, ctx.User.Id, cancellationToken),
                     SortOrder = 0,
                     CreatedAt = DateTime.UtcNow
                 };
@@ -184,6 +307,16 @@ public static class MerchantEndpoints
             store.UpdatedAt = DateTime.UtcNow;
 
             db.AuditLogs.Add(CreateAudit(principal, "merchant.application.submit", "Store", store.Id.ToString(), store.Name));
+            if (isNewStore)
+            {
+                // 新建后直接把当前门店切到新店，商家不用再回个人中心手动选一次。
+                var owner = await db.WxUsers.SingleOrDefaultAsync(x => x.Id == ctx.User.Id, cancellationToken);
+                if (owner is not null)
+                {
+                    owner.CurrentStoreId = store.Id;
+                    owner.UpdatedAt = DateTime.UtcNow;
+                }
+            }
             await db.SaveChangesAsync(cancellationToken);
             return Results.Ok(ToApplicationResponse(store));
         });
@@ -1823,7 +1956,9 @@ public static class MerchantEndpoints
         return new
         {
             exists = true,
+            storeId = store.Id,
             status,
+            createdAt = store.CreatedAt,
             name = store.Name,
             ownerName = store.OwnerName ?? string.Empty,
             ownerPhone = store.OwnerPhone ?? store.Phone ?? string.Empty,
@@ -1892,6 +2027,35 @@ public static class MerchantEndpoints
 
     private sealed record MerchantContext(WxUser? User, Store? Store);
 
+    /// <summary>
+    /// 当前微信账号名下的门店（含审核中与未通过，排除已停用）。
+    /// </summary>
+    private static IQueryable<Store> OwnedStores(AppDbContext db, string openId, string? phone) =>
+        db.Stores.Where(x => x.Status != StoreStatuses.Disabled &&
+                             (x.OwnerUsername == openId ||
+                              (!string.IsNullOrWhiteSpace(phone) && x.OwnerPhone == phone)));
+
+    /// <summary>
+    /// 门店编码全局唯一，第一个沿用 WX-用户Id，之后追加序号。
+    /// </summary>
+    private static async Task<string> NextStoreCodeAsync(AppDbContext db, Guid userId, CancellationToken cancellationToken)
+    {
+        var prefix = $"WX-{userId:N}";
+        if (!await db.Stores.AnyAsync(x => x.Code == prefix, cancellationToken))
+        {
+            return prefix;
+        }
+        for (var index = 2; index < 1000; index++)
+        {
+            var code = $"{prefix}-{index}";
+            if (!await db.Stores.AnyAsync(x => x.Code == code, cancellationToken))
+            {
+                return code;
+            }
+        }
+        return $"{prefix}-{Guid.NewGuid():N}"[..32];
+    }
+
     private static async Task<MerchantContext> ResolveMerchantAsync(
         AppDbContext db,
         ClaimsPrincipal principal,
@@ -1905,11 +2069,21 @@ public static class MerchantEndpoints
 
         var openId = principal.FindFirstValue("openid") ?? user.OpenId;
         var phone = user.PhoneNumber;
-        var store = await db.Stores
+        var stores = db.Stores
             .Where(x => x.Status != StoreStatuses.Disabled &&
                         (x.OwnerUsername == openId ||
-                         (!string.IsNullOrWhiteSpace(phone) && x.OwnerPhone == phone)))
+                         (!string.IsNullOrWhiteSpace(phone) && x.OwnerPhone == phone)));
+
+        // 一个账号可以有多家民宿：优先用商家端最近选中的那家，
+        // 选中记录失效（门店被停用/转移）时回退到名下最早申请的那家，保证老数据行为不变。
+        Store? store = null;
+        if (user.CurrentStoreId is { } currentStoreId)
+        {
+            store = await stores.FirstOrDefaultAsync(x => x.Id == currentStoreId, cancellationToken);
+        }
+        store ??= await stores
             .OrderBy(x => x.SortOrder)
+            .ThenBy(x => x.CreatedAt)
             .FirstOrDefaultAsync(cancellationToken);
         return new MerchantContext(user, store);
     }

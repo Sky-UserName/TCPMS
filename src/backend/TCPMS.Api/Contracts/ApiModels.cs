@@ -41,7 +41,13 @@ public sealed record MerchantApplicationRequest(
     string? PropertyCertificateUrl = null,
     string? BusinessLicenseUrl = null,
     string? DoorImageUrl = null,
-    string? RoomImageUrlsJson = null);
+    string? RoomImageUrlsJson = null,
+    // 一个账号可以有多家民宿：指定则更新该门店，为空时沿用旧逻辑（更新当前门店或首次创建）。
+    Guid? StoreId = null,
+    // 显式新建第二家及以后的民宿；老版本小程序不带这个字段，行为保持不变。
+    bool CreateNew = false);
+
+public sealed record SetActiveStoreRequest(Guid StoreId);
 
 public sealed record MiniappProfileResponse(
     Guid Id,

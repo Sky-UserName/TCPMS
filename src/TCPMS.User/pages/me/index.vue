@@ -30,11 +30,17 @@
 
 		<view v-if="merchantPanelVisible" class="me-panel merchant-panel">
 			<view class="me-panel-heading merchant-panel-heading">
-				<view class="me-heading-title"><text>民宿管理</text><text class="me-heading-caption">{{ merchant.storeName }}</text></view>
+				<view class="me-heading-title"><text>民宿管理</text><text class="me-heading-caption">共 {{ merchantStoreCount }} 家</text></view>
 				<view class="merchant-store-switch" @tap="handleMerchantStore"><text>{{ merchant.role || '店主' }}</text><ProtoIcon name="chevron-down" :size="22" /></view>
 			</view>
 			<view class="merchant-summary">
-				<view class="merchant-summary-copy"><text class="merchant-summary-title">{{ merchant.storeName }}</text><text class="merchant-summary-desc">{{ merchantSummaryText }}</text></view>
+				<view class="merchant-summary-copy">
+					<view class="merchant-summary-title-row" @tap="openStorePicker">
+						<text class="merchant-summary-title">{{ merchant.storeName || '选择民宿' }}</text>
+						<ProtoIcon name="chevron-down" :size="24" />
+					</view>
+					<text class="merchant-summary-desc">{{ merchantSummaryText }}</text>
+				</view>
 				<view class="merchant-summary-status" :class="merchant.status"><ProtoIcon :name="merchantStatusIcon" :size="26" /><text>{{ merchantStatusLabel }}</text></view>
 			</view>
 			<view class="merchant-grid">
@@ -57,6 +63,33 @@
 			</view>
 		</view>
 
+		<!-- 门店切换：一个账号可以有多家审核通过的民宿 -->
+		<view v-if="storePickerVisible" class="store-picker-mask" @tap="closeStorePicker">
+			<view class="store-picker" @tap.stop>
+				<view class="store-picker-head">
+					<text class="store-picker-title">切换民宿</text>
+					<text class="store-picker-close" @tap="closeStorePicker">关闭</text>
+				</view>
+				<scroll-view scroll-y class="store-picker-list">
+					<view
+						v-for="store in switchableStores"
+						:key="store.id"
+						class="store-picker-item"
+						:class="{ active: store.isCurrent }"
+						@tap="chooseStore(store)"
+					>
+						<view class="store-picker-copy">
+							<text class="store-picker-name">{{ store.name }}</text>
+							<text class="store-picker-desc">{{ store.city || '未填写城市' }} · {{ store.statusLabel }}</text>
+						</view>
+						<ProtoIcon v-if="store.isCurrent" name="check" :size="30" />
+					</view>
+					<view v-if="!switchableStores.length" class="store-picker-empty">还没有审核通过的民宿，先去「入驻申请」提交资料</view>
+				</scroll-view>
+				<view class="store-picker-manage" @tap="manageStores">管理我的民宿</view>
+			</view>
+		</view>
+
 		<ProtoBottomNav active="me" variant="root" />
 	</view>
 </template>
@@ -67,7 +100,7 @@
 	import { goPage, goTab, prototypeImages, showToast } from '@/common/prototype.js'
 	import { getApiToken, getGuests, getMerchantProfile, getOrders, getProfile, isLoggedIn, logout, saveMerchantProfile, setLoggedIn } from '@/common/app-store.js'
 	import { IS_DEV_BUILD } from '@/common/env.js'
-	import { fetchMerchantPermissionMenus, fetchMerchantProfile, fetchMiniappProfile, fetchMySummary, fetchRemoteOrders, getApiAssetUrl } from '@/common/api.js'
+	import { fetchMerchantPermissionMenus, fetchMerchantProfile, fetchMerchantStores, fetchMiniappProfile, fetchMySummary, fetchRemoteOrders, getApiAssetUrl, setActiveMerchantStore } from '@/common/api.js'
 	import { scanAndVerifyOrder } from '@/common/verify.js'
 
 	// 个人中心「民宿管理」不展示的入口：发布房源、订阅消息。
@@ -115,6 +148,10 @@
 				],
 				merchantEntries: [],
 				merchantMenuError: false,
+				// 账号名下的民宿列表与切换弹层
+				merchantStores: [],
+				storePickerVisible: false,
+				switchingStore: false,
 				travelEntries: [
 					{ title: '常用入住人', desc: '添加常用入住人，预订时免重复输入', icon: 'group', route: '/pages/me/guests' }
 				],
@@ -133,6 +170,14 @@
 		computed: {
 			merchantPanelVisible() {
 				return Boolean(this.loggedIn && this.merchant.enabled && this.merchant.status === 'approved')
+			},
+			merchantStoreCount() {
+				if (this.merchantStores.length) return this.merchantStores.length
+				return Number(this.merchant.storeCount || (this.merchant.storeId ? 1 : 0))
+			},
+			// 只把审核通过的门店放进切换列表，审核中的门店无法切换管理。
+			switchableStores() {
+				return this.merchantStores.filter((store) => store.status === 'approved')
 			},
 			merchantSummaryText() {
 				if (this.merchant.status === 'pending') return '资料审核中 · 审核期间门店和所有房间暂不展示'
@@ -166,6 +211,7 @@
 			await this.refreshMiniappProfile()
 			await this.refreshAccount()
 			this.loadMerchantEntries()
+			this.loadMerchantStores()
 			this.refreshRemoteOrders()
 		},
 		methods: {
@@ -182,6 +228,7 @@
 							storeName: profile.storeName || '',
 							role: profile.role || '',
 							roomCount: Number(profile.roomCount || 0),
+							storeCount: Number(profile.storeCount || 0),
 							pendingOrderCount: Number(profile.pendingOrderCount || 0)
 						}
 						saveMerchantProfile(this.merchant)
@@ -335,11 +382,58 @@
 					goPage(item.route)
 				}
 			},
+			async loadMerchantStores() {
+				if (!this.loggedIn || !getApiToken()) {
+					this.merchantStores = []
+					return
+				}
+				try {
+					const { stores } = await fetchMerchantStores()
+					this.merchantStores = Array.isArray(stores) ? stores : []
+				} catch (error) {
+					// 民宿列表拉取失败时保留旧数据，不影响订单等主流程。
+				}
+			},
+			async openStorePicker() {
+				if (!this.loggedIn) {
+					this.goLogin()
+					return
+				}
+				// 打开前刷新一次，避免刚审核通过的门店不在列表里。
+				await this.loadMerchantStores()
+				this.storePickerVisible = true
+			},
+			closeStorePicker() {
+				this.storePickerVisible = false
+			},
+			async chooseStore(store) {
+				if (!store?.id || this.switchingStore) return
+				if (store.isCurrent) {
+					this.closeStorePicker()
+					return
+				}
+				this.switchingStore = true
+				try {
+					await setActiveMerchantStore(store.id)
+					this.storePickerVisible = false
+					// 切换后所有商家接口都会按新门店取数，这里把首页数据整体刷一遍。
+					await this.refreshAccount()
+					await this.loadMerchantStores()
+					this.loadMerchantEntries()
+					this.refreshRemoteOrders()
+					showToast(`已切换到「${store.name}」`)
+				} catch (error) {
+					showToast(error?.message || '切换民宿失败，请稍后重试')
+				} finally {
+					this.switchingStore = false
+				}
+			},
+			manageStores() {
+				this.closeStorePicker()
+				goPage('/pages/merchant/apply')
+			},
 			handleMerchantStore() {
-				uni.showActionSheet({
-					itemList: [this.merchant.storeName || '当前民宿'],
-					fail: () => {}
-				})
+				this.openStorePicker()
 			},
 			handleEntry(item) {
 				if (!this.loggedIn && item.route) {
@@ -842,5 +936,129 @@
 
 	.me-function-entry:last-child {
 		margin-top: 2rpx;
+	}
+
+	/* 门店名称下拉 */
+	.merchant-summary-title-row {
+		display: flex;
+		align-items: center;
+		gap: 6rpx;
+		min-width: 0;
+		color: var(--proto-primary-dark);
+	}
+
+	.merchant-summary-title-row .merchant-summary-title {
+		max-width: 300rpx;
+	}
+
+	.store-picker-mask {
+		position: fixed;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		left: 0;
+		z-index: 60;
+		display: flex;
+		align-items: flex-end;
+		background: rgba(15, 34, 40, 0.45);
+	}
+
+	.store-picker {
+		width: 100%;
+		// 注意：内边距不要写成 padding: 26rpx 26rpx calc(...constant(...)) 这种简写。
+		// WXSS 解析不了 constant(safe-area-inset-bottom) 时会把整条 padding 声明判为非法并丢弃，
+		// 四个方向的内边距会一起变成 0——标题和「关闭」就会直接贴到圆角上沿、被裁掉半行字。
+		padding: 26rpx;
+		padding-bottom: 26rpx;
+		padding-bottom: calc(26rpx + constant(safe-area-inset-bottom));
+		padding-bottom: calc(26rpx + env(safe-area-inset-bottom));
+		background: #ffffff;
+		border-radius: 28rpx 28rpx 0 0;
+	}
+
+	.store-picker-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		// 给标题行一个确定的高度和行高，文字在容器内垂直居中，不会顶到圆角弧线上。
+		min-height: 52rpx;
+		line-height: 1.2;
+	}
+
+	.store-picker-title {
+		color: #151f28;
+		font-size: 30rpx;
+		font-weight: 800;
+		line-height: 42rpx;
+	}
+
+	.store-picker-close {
+		flex: 0 0 auto;
+		padding: 6rpx 0 6rpx 20rpx;
+		color: #8b969f;
+		font-size: 22rpx;
+		line-height: 32rpx;
+	}
+
+	.store-picker-list {
+		max-height: 520rpx;
+		margin-top: 18rpx;
+	}
+
+	.store-picker-item {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16rpx;
+		margin-bottom: 14rpx;
+		padding: 20rpx 22rpx;
+		color: #7c8b93;
+		background: #f5f8fa;
+		border: 1rpx solid transparent;
+		border-radius: 16rpx;
+	}
+
+	.store-picker-item.active {
+		color: var(--proto-primary-dark);
+		background: #eaf8f8;
+		border-color: #cfe7ea;
+	}
+
+	.store-picker-copy {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+
+	.store-picker-name {
+		overflow: hidden;
+		color: #1e252b;
+		font-size: 24rpx;
+		font-weight: 700;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.store-picker-desc {
+		margin-top: 6rpx;
+		color: #8b969f;
+		font-size: 19rpx;
+	}
+
+	.store-picker-empty {
+		padding: 40rpx 10rpx;
+		color: #8b969f;
+		font-size: 21rpx;
+		line-height: 1.6;
+		text-align: center;
+	}
+
+	.store-picker-manage {
+		margin-top: 6rpx;
+		padding: 22rpx;
+		color: var(--proto-primary-dark);
+		font-size: 24rpx;
+		font-weight: 700;
+		text-align: center;
 	}
 </style>

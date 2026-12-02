@@ -89,6 +89,9 @@ public class WxUser
     public int BalanceCents { get; set; }
     public int CommissionCents { get; set; }
     public Guid? ParentUserId { get; set; }
+    // 一个微信账号可以申请多家民宿，这里记录商家端当前正在管理的门店。
+    // 为空或指向的门店已不属于本人时，回退到名下排序最靠前的门店。
+    public Guid? CurrentStoreId { get; set; }
     public bool IsEnabled { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;

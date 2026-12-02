@@ -39,6 +39,7 @@ public static class SeedData
         await db.Database.EnsureCreatedAsync();
         await EnsureBookingOrderColumnsAsync(db);
         await EnsureAdminUserColumnsAsync(db);
+        await EnsureWxUserColumnsAsync(db);
         await EnsureWithdrawalColumnsAsync(db);
         await SeedRegionsAsync(db);
 
@@ -179,6 +180,46 @@ public static class SeedData
             {
                 await using var alterCommand = connection.CreateCommand();
                 alterCommand.CommandText = "ALTER TABLE `AdminUsers` ADD COLUMN `WxUserId` char(36) NULL";
+                await alterCommand.ExecuteNonQueryAsync();
+            }
+        }
+        finally
+        {
+            if (openedHere)
+            {
+                await connection.CloseAsync();
+            }
+        }
+    }
+
+    // 一个微信账号可以申请多家民宿，商家端需要记住「当前正在管理哪一家」。
+    // 老库没有 CurrentStoreId，启动时按需补齐，避免手工改表。
+    private static async Task EnsureWxUserColumnsAsync(AppDbContext db)
+    {
+        if (!db.Database.IsRelational())
+        {
+            return;
+        }
+
+        var connection = db.Database.GetDbConnection();
+        var openedHere = connection.State != System.Data.ConnectionState.Open;
+        if (openedHere)
+        {
+            await connection.OpenAsync();
+        }
+
+        try
+        {
+            await using var checkCommand = connection.CreateCommand();
+            checkCommand.CommandText = "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS " +
+                                       "WHERE LOWER(TABLE_SCHEMA) = LOWER(DATABASE()) " +
+                                       "AND LOWER(TABLE_NAME) = LOWER('WxUsers') " +
+                                       "AND LOWER(COLUMN_NAME) = LOWER('CurrentStoreId')";
+            var exists = Convert.ToInt32(await checkCommand.ExecuteScalarAsync()) > 0;
+            if (!exists)
+            {
+                await using var alterCommand = connection.CreateCommand();
+                alterCommand.CommandText = "ALTER TABLE `WxUsers` ADD COLUMN `CurrentStoreId` char(36) NULL";
                 await alterCommand.ExecuteNonQueryAsync();
             }
         }

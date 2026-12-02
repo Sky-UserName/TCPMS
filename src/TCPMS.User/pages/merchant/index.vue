@@ -54,6 +54,7 @@
 			return {
 				pendingCount: 0,
 				status: '',
+				storeId: '',
 				storeName: '门店加载中',
 				storeSubtitle: '正在同步门店资料',
 				modules: [
@@ -79,6 +80,7 @@
 					showToast('当前账号尚未绑定门店')
 					return
 				}
+				this.storeId = profile.storeId
 				this.status = profile.status || ''
 				this.storeName = profile.storeName || '我的民宿'
 				if (this.status === 'pending') {
@@ -109,7 +111,10 @@
 				goPage('/pages/merchant/orders')
 			},
 			editProfile() {
-				goPage('/pages/merchant/apply')
+				// 直接打开当前门店的编辑表单；没拿到门店时退回民宿列表。
+				goPage(this.storeId
+					? `/pages/merchant/apply?storeId=${encodeURIComponent(this.storeId)}`
+					: '/pages/merchant/apply')
 			}
 		}
 	}

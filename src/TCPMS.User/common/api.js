@@ -748,7 +748,26 @@ export const refundRemoteOrder = async (id, amount, reason, context = {}) => {
 
 export const fetchMerchantProfile = () => apiRequest({ path: '/merchant/profile' })
 
-export const fetchMerchantApplication = () => apiRequest({ path: '/merchant/application' })
+// 一个微信账号可以申请多家民宿，列表与「当前管理门店」都以后端为准。
+export const fetchMerchantStores = async () => {
+	const data = await apiRequest({ path: '/merchant/stores' })
+	const stores = Array.isArray(data?.stores) ? data.stores : []
+	return {
+		currentStoreId: data?.currentStoreId || stores.find((item) => item.isCurrent)?.id || '',
+		stores
+	}
+}
+
+export const setActiveMerchantStore = (storeId) => apiRequest({
+	path: '/merchant/stores/active',
+	method: 'POST',
+	data: { storeId }
+})
+
+export const fetchMerchantApplication = (storeId = '') => apiRequest({
+	path: '/merchant/application',
+	query: storeId ? { storeId } : {}
+})
 
 export const submitMerchantApplication = (payload = {}) => apiRequest({
 	path: '/merchant/application',

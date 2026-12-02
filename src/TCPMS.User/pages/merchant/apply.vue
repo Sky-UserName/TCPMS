@@ -14,7 +14,35 @@
 			</view>
 		</view>
 
-		<view class="apply-card">
+		<!-- 民宿列表：一个账号可以申请多家民宿，先看列表再进表单 -->
+		<view v-if="viewMode === 'list'" class="apply-list">
+			<view class="apply-list-heading">
+				<text class="apply-list-title">我的民宿</text>
+				<text class="apply-list-count">共 {{ stores.length }} 家</text>
+			</view>
+
+			<view v-if="storesLoading" class="apply-list-empty">正在加载民宿列表…</view>
+			<view v-else-if="!stores.length" class="apply-list-empty">还没有民宿，点击下方「新建民宿」开始申请</view>
+
+			<view v-for="store in stores" :key="store.id" class="store-card">
+				<image v-if="store.coverImage" class="store-card-cover" :src="store.coverImage" mode="aspectFill" />
+				<view v-else class="store-card-cover store-card-cover-empty"><ProtoIcon name="house" :size="42" /></view>
+				<view class="store-card-body">
+					<view class="store-card-title-row">
+						<text class="store-card-name">{{ store.name || '未命名民宿' }}</text>
+						<text v-if="store.ownerName" class="store-card-owner">{{ store.ownerName }}</text>
+					</view>
+					<text class="store-card-city">{{ store.city || '未填写城市' }}</text>
+					<text class="store-card-status" :class="`status-${store.status}`">{{ store.statusLabel }}</text>
+					<view class="store-card-foot">
+						<text class="store-card-time">申请时间：{{ formatStoreDate(store.createdAt) }}</text>
+						<button class="store-card-edit" hover-class="none" @tap.stop="editStore(store)">编辑</button>
+					</view>
+				</view>
+			</view>
+		</view>
+
+		<view v-else :key="formRenderKey" class="apply-card">
 			<view v-if="statusNotice" class="apply-status" :class="`status-${applicationStatus}`">
 				<view class="status-dot"></view>
 				<text>{{ statusNotice }}</text>
@@ -101,7 +129,8 @@
 		</view>
 
 		<view class="apply-submit-bar">
-			<button class="apply-submit" :disabled="submitting || uploadingKey" hover-class="none" @tap="submitApplication">
+			<button v-if="viewMode === 'list'" class="apply-submit" hover-class="none" @tap="startCreate">新建民宿</button>
+			<button v-else class="apply-submit" :disabled="submitting || uploadingKey" hover-class="none" @tap="submitApplication">
 				{{ submitting ? '提交中...' : (isEditing ? '保存并提交审核' : '确定申请') }}
 			</button>
 		</view>
@@ -110,7 +139,7 @@
 
 <script>
 	import ProtoIcon from '@/components/ProtoIcon.vue'
-	import { fetchMerchantApplication, submitMerchantApplication, uploadMerchantApplicationImage } from '@/common/api.js'
+	import { fetchMerchantApplication, fetchMerchantStores, submitMerchantApplication, uploadMerchantApplicationImage } from '@/common/api.js'
 	import { showToast } from '@/common/prototype.js'
 	import { brandImages, brandImageFallbacks } from '@/common/brand-assets.js'
 
@@ -159,9 +188,19 @@
 				statusBarHeightRpx,
 				heroImageSrc: brandImages.hero,
 				form: emptyForm(),
+				// list：民宿列表；form：新建或编辑单家民宿
+				viewMode: 'list',
+				stores: [],
+				storesLoading: false,
+				// 正在编辑的门店 id，为空表示新建
+				editingStoreId: '',
+				// 每次进入表单自增，用于强制重建表单 DOM，避免输入框保留上一次的原生值
+				formRenderKey: 0,
+				// 表单资料的加载序号，切换门店/重复点新建时用来丢弃过期的异步回填
+				formLoadToken: 0,
+				// 从列表进入表单时，返回按钮先回列表而不是直接退出页面
+				formEnteredFromList: false,
 				applicationStatus: 'unapplied',
-				isEditing: false,
-				loading: false,
 				submitting: false,
 				uploadingKey: '',
 				identityUploads: [
@@ -177,7 +216,11 @@
 		},
 		computed: {
 			pageTitle() {
-				return this.isEditing ? '编辑民宿资料' : '民宿申请'
+				if (this.viewMode === 'list') return '民宿管理'
+				return this.isEditing ? '编辑民宿资料' : '新建民宿'
+			},
+			isEditing() {
+				return Boolean(this.editingStoreId)
 			},
 			locationLabel() {
 				// 「民宿位置」只展示省市区，详细门牌放到下面的输入框。
@@ -193,10 +236,16 @@
 				return ''
 			}
 		},
-		onLoad() {
+		onLoad(options = {}) {
 			// 选点页拿不到 eventChannel 时会走全局事件，这里两路都接上，回填逻辑本身是幂等的。
 			uni.$on('merchant:location-selected', this.applyLocationSelection)
-			this.loadApplication()
+			const storeId = String(options.storeId || '').trim()
+			if (storeId) {
+				// 从「编辑资料」带门店进来，直接打开该门店的表单。
+				this.openStoreForm(storeId)
+				return
+			}
+			this.loadStores()
 		},
 		onUnload() {
 			uni.$off('merchant:location-selected', this.applyLocationSelection)
@@ -206,12 +255,39 @@
 			useLocalHero() {
 				this.heroImageSrc = brandImageFallbacks.hero
 			},
-			async loadApplication() {
-				this.loading = true
+			async loadStores() {
+				this.storesLoading = true
 				try {
-					const application = await fetchMerchantApplication()
+					const { stores } = await fetchMerchantStores()
+					this.stores = stores
+					// 一家都没有时直接进表单，省掉「列表为空再点新建」这一步。
+					if (!stores.length) await this.startCreate()
+				} catch (error) {
+					showToast(error?.message || '民宿列表加载失败')
+				} finally {
+					this.storesLoading = false
+				}
+			},
+			// storeId 为空表示新建，否则载入该门店的资料。
+			async openStoreForm(storeId = '') {
+				const targetStoreId = String(storeId || '').trim()
+				this.viewMode = 'form'
+				this.editingStoreId = targetStoreId
+				this.applicationStatus = 'unapplied'
+				// 进表单先回到空白状态：新建必须是一张干净的表单，编辑再由接口数据覆盖。
+				this.form = emptyForm()
+				this.formRenderKey += 1
+				// 作废上一次还没返回的加载，防止旧门店数据回填到这次的表单里。
+				const loadToken = (this.formLoadToken += 1)
+
+				// 新建时**不能**再请求 /merchant/application：
+				// 该接口不带 storeId 时会返回「当前门店」的资料，会把上一家的内容填进新表单。
+				if (!targetStoreId) return
+
+				try {
+					const application = await fetchMerchantApplication(targetStoreId)
+					if (loadToken !== this.formLoadToken) return
 					this.applicationStatus = application?.status || 'unapplied'
-					this.isEditing = Boolean(application?.exists)
 					if (application?.exists) {
 						this.form = {
 							...emptyForm(),
@@ -220,12 +296,43 @@
 						}
 					}
 				} catch (error) {
+					if (loadToken !== this.formLoadToken) return
 					showToast(error?.message || '申请资料加载失败')
-				} finally {
-					this.loading = false
+					this.resetToList()
 				}
 			},
+			startCreate() {
+				this.formEnteredFromList = true
+				return this.openStoreForm('')
+			},
+			editStore(store) {
+				if (!store?.id) return
+				this.formEnteredFromList = true
+				this.openStoreForm(store.id)
+			},
+			formatStoreDate(value) {
+				if (!value) return '—'
+				const date = new Date(value)
+				if (Number.isNaN(date.getTime())) return '—'
+				const pad = (input) => String(input).padStart(2, '0')
+				return `${date.getFullYear()}.${pad(date.getMonth() + 1)}.${pad(date.getDate())}`
+			},
+			resetToList() {
+				this.viewMode = 'list'
+				this.editingStoreId = ''
+				this.form = emptyForm()
+				// 回列表即作废在途的表单加载，避免返回列表后又被旧数据改写。
+				this.formLoadToken += 1
+				this.applicationStatus = 'unapplied'
+				this.loadStores()
+			},
 			goBack() {
+				// 从列表点进来的表单，返回先回列表，不直接退出页面。
+				// 一家门店都没有时列表是空页，回列表会被自动弹回表单，这里直接退出页面。
+				if (this.viewMode === 'form' && this.formEnteredFromList && this.stores.length) {
+					this.resetToList()
+					return
+				}
 				uni.navigateBack({
 					delta: 1,
 					fail: () => uni.reLaunch({ url: '/pages/me/index' })
@@ -392,6 +499,9 @@
 				try {
 					const result = await submitMerchantApplication({
 						...this.form,
+						// 带上门店 id 才是编辑；为空且 createNew 为真时后端会新建一家。
+						storeId: this.editingStoreId || null,
+						createNew: !this.editingStoreId,
 						standardAddress: this.composeStandardAddress(),
 						roomImageUrlsJson: JSON.stringify(this.form.roomImageUrls)
 					})
@@ -401,7 +511,10 @@
 						content: '资料已提交审核，审核期间门店和所有房间暂不展示。',
 						showCancel: false,
 						confirmText: '知道了',
-						success: () => this.goBack()
+						success: () => {
+							if (this.formEnteredFromList) this.resetToList()
+							else this.goBack()
+						}
 					})
 				} catch (error) {
 					showToast(error?.message || '提交失败，请稍后重试')
@@ -730,5 +843,148 @@
 
 	.apply-submit[disabled] {
 		opacity: 0.58;
+	}
+
+	/* 民宿列表 */
+	.apply-list {
+		position: relative;
+		z-index: 3;
+		margin: -126rpx 16rpx 30rpx;
+	}
+
+	.apply-list-heading {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		padding: 0 10rpx 18rpx;
+	}
+
+	.apply-list-title {
+		color: #ffffff;
+		font-size: 30rpx;
+		font-weight: 750;
+		text-shadow: 0 2rpx 8rpx rgba(0, 0, 0, 0.28);
+	}
+
+	.apply-list-count {
+		color: rgba(255, 255, 255, 0.86);
+		font-size: 20rpx;
+		text-shadow: 0 2rpx 8rpx rgba(0, 0, 0, 0.28);
+	}
+
+	.apply-list-empty {
+		padding: 64rpx 24rpx;
+		color: #7c8b93;
+		background: #ffffff;
+		border-radius: 20rpx;
+		font-size: 22rpx;
+		line-height: 1.6;
+		text-align: center;
+	}
+
+	.store-card {
+		display: flex;
+		gap: 18rpx;
+		margin-bottom: 18rpx;
+		padding: 18rpx;
+		background: #ffffff;
+		border-radius: 20rpx;
+		box-shadow: 0 6rpx 20rpx rgba(31, 61, 74, 0.08);
+	}
+
+	.store-card-cover {
+		flex: 0 0 150rpx;
+		width: 150rpx;
+		height: 150rpx;
+		background: #e8eef1;
+		border-radius: 14rpx;
+	}
+
+	.store-card-cover-empty {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		color: #9fb1b6;
+	}
+
+	.store-card-body {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-width: 0;
+	}
+
+	.store-card-title-row {
+		display: flex;
+		align-items: center;
+		gap: 10rpx;
+	}
+
+	.store-card-name {
+		max-width: 300rpx;
+		overflow: hidden;
+		color: #1e252b;
+		font-size: 26rpx;
+		font-weight: 750;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.store-card-owner {
+		flex: 0 0 auto;
+		padding: 2rpx 10rpx;
+		color: #6b8389;
+		background: #f0f4f6;
+		border-radius: 8rpx;
+		font-size: 18rpx;
+	}
+
+	.store-card-city {
+		margin-top: 8rpx;
+		color: #8b969f;
+		font-size: 20rpx;
+	}
+
+	.store-card-status {
+		margin-top: 8rpx;
+		color: #2aa9a9;
+		font-size: 20rpx;
+		font-weight: 700;
+	}
+
+	.store-card-status.status-pending {
+		color: #c07a1e;
+	}
+
+	.store-card-status.status-rejected {
+		color: #c04a4a;
+	}
+
+	.store-card-foot {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		margin-top: 14rpx;
+	}
+
+	.store-card-time {
+		color: #9aa4aa;
+		font-size: 18rpx;
+	}
+
+	.store-card-edit {
+		height: 48rpx;
+		margin: 0;
+		padding: 0 26rpx;
+		color: #ffffff;
+		background: var(--proto-primary, #2aa9a9);
+		border-radius: 24rpx;
+		font-size: 20rpx;
+		font-weight: 650;
+		line-height: 48rpx;
+	}
+
+	.store-card-edit::after {
+		display: none;
 	}
 </style>
