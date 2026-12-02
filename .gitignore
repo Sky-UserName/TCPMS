@@ -13,6 +13,7 @@
 **/obj/
 # 前端
 **/dist/
+**/dist-check/
 **/.vite/
 **/.cache-region/
 src/admin/.cache/

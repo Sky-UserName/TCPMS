@@ -27,6 +27,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<StoreStaffProfile> StoreStaffProfiles => Set<StoreStaffProfile>();
     public DbSet<WithdrawalRecord> WithdrawalRecords => Set<WithdrawalRecord>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<ProductCategory> ProductCategories => Set<ProductCategory>();
+    public DbSet<Product> Products => Set<Product>();
+    public DbSet<ProductSku> ProductSkus => Set<ProductSku>();
+    public DbSet<UserAddress> UserAddresses => Set<UserAddress>();
+    public DbSet<MallOrder> MallOrders => Set<MallOrder>();
+    public DbSet<MallOrderItem> MallOrderItems => Set<MallOrderItem>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -400,5 +406,46 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             .WithMany()
             .HasForeignKey(x => x.RoomTypeId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        // ---------- 商城 ----------
+        modelBuilder.Entity<ProductCategory>()
+            .HasIndex(x => x.SortOrder);
+
+        modelBuilder.Entity<Product>()
+            .HasIndex(x => new { x.CategoryId, x.Status });
+
+        modelBuilder.Entity<Product>()
+            .HasOne(x => x.Category)
+            .WithMany(x => x.Products)
+            .HasForeignKey(x => x.CategoryId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<ProductSku>()
+            .HasIndex(x => x.ProductId);
+
+        modelBuilder.Entity<ProductSku>()
+            .HasOne(x => x.Product)
+            .WithMany(x => x.Skus)
+            .HasForeignKey(x => x.ProductId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<UserAddress>()
+            .HasIndex(x => x.WxUserId);
+
+        modelBuilder.Entity<MallOrder>()
+            .HasIndex(x => x.OrderNumber)
+            .IsUnique();
+
+        modelBuilder.Entity<MallOrder>()
+            .HasIndex(x => new { x.WxUserId, x.CreatedAt });
+
+        modelBuilder.Entity<MallOrderItem>()
+            .HasIndex(x => x.OrderId);
+
+        modelBuilder.Entity<MallOrderItem>()
+            .HasOne(x => x.Order)
+            .WithMany(x => x.Items)
+            .HasForeignKey(x => x.OrderId)
+            .OnDelete(DeleteBehavior.Cascade);
     }
 }

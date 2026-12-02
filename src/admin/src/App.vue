@@ -49,6 +49,8 @@ import AppCenterView from './views/AppCenterView.vue'
 import ReviewsView from './views/ReviewsView.vue'
 import LegalDocsView from './views/LegalDocsView.vue'
 import WithdrawalsView from './views/WithdrawalsView.vue'
+import MallProductsView from './views/MallProductsView.vue'
+import MallOrdersView from './views/MallOrdersView.vue'
 
 const activeView = ref('dashboard')
 // getToken 已过滤过期令牌；有令牌时先进入校验态，避免首帧就把后台外壳挂起来。
@@ -61,6 +63,8 @@ const session = reactive({
 
 const views = {
   dashboard: DashboardView,
+  mallProducts: MallProductsView,
+  mallOrders: MallOrdersView,
   stores: StoresView,
   catalog: CatalogView,
   refunds: RefundsView,

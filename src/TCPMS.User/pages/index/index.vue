@@ -1058,7 +1058,8 @@
 					return
 				}
 				if (item.key === 'order') {
-					uni.switchTab({ url: '/pages/order/list', fail: () => uni.reLaunch({ url: '/pages/order/list' }) })
+					// 「订单」已从 tabBar 让位给「商城」，订单页降级为普通页面，必须用 navigateTo。
+					uni.navigateTo({ url: '/pages/order/list', fail: () => uni.reLaunch({ url: '/pages/order/list' }) })
 					return
 				}
 				if (item.key === 'quality') {

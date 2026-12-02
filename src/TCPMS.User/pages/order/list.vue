@@ -1,6 +1,6 @@
 <template>
 	<view class="proto-page order-list-page">
-		<ProtoHeader title="我的订单" title-align="center" theme="green" :back="false"/>
+		<ProtoHeader title="酒店订单" title-align="center" theme="green" back/>
 		<CacheRefreshIndicator :refreshing="pullRefreshing" />
 		<template v-if="loggedIn">
 		<view class="order-search-box">
@@ -82,14 +82,12 @@
 			</view>
 		</template>
 
-		<ProtoBottomNav active="orders" variant="root" />
 	</view>
 </template>
 
 <script>
 	import ProtoHeader from '@/components/ProtoHeader.vue'
 	import CacheRefreshIndicator from '@/components/CacheRefreshIndicator.vue'
-	import ProtoBottomNav from '@/components/ProtoBottomNav.vue'
 	import ProtoIcon from '@/components/ProtoIcon.vue'
 	import ProtoEmptyState from '@/components/ProtoEmptyState.vue'
 	import { goPage, goRoot, showToast } from '@/common/prototype.js'
@@ -102,7 +100,7 @@
 	const ORDER_TAB_STORAGE_KEY = 'tcpms.orderListTab'
 
 	export default {
-		components: { ProtoHeader, CacheRefreshIndicator, ProtoBottomNav, ProtoIcon, ProtoEmptyState },
+		components: { ProtoHeader, CacheRefreshIndicator, ProtoIcon, ProtoEmptyState },
 		data() {
 			return {
 				orders: [],

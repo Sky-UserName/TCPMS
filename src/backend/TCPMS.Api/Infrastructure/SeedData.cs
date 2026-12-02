@@ -41,11 +41,13 @@ public static class SeedData
         await EnsureAdminUserColumnsAsync(db);
         await EnsureWxUserColumnsAsync(db);
         await EnsureWithdrawalColumnsAsync(db);
+        await EnsureMallTablesAsync(db);
         await SeedRegionsAsync(db);
 
         var roles = await SeedRolesAsync(db);
         await SeedAdminAsync(db, configuration, passwordHasher, roles);
         await SeedConfigurationAsync(db);
+        await EnsureMallSeedAsync(db);
         await db.SaveChangesAsync();
         // 老库里的占位品牌与已下线的「要点卡片」模块在这里一次性清理。
         await NormalizeLegacyContentAsync(db);
@@ -230,6 +232,307 @@ public static class SeedData
                 await connection.CloseAsync();
             }
         }
+    }
+
+    /// <summary>
+    /// 商城是后加模块，EnsureCreated 只在空库时建表，老库不会自动补表。
+    /// 这里按模型定义显式建一遍（IF NOT EXISTS），保证已有数据库升级后立即可用。
+    /// </summary>
+    private static async Task EnsureMallTablesAsync(AppDbContext db)
+    {
+        if (!db.Database.IsRelational())
+        {
+            return;
+        }
+
+        var statements = new[]
+        {
+            """
+            CREATE TABLE IF NOT EXISTS `ProductCategories` (
+              `Id` char(36) NOT NULL,
+              `Name` varchar(64) NOT NULL,
+              `SortOrder` int NOT NULL DEFAULT 0,
+              `IsEnabled` tinyint(1) NOT NULL DEFAULT 1,
+              `CreatedAt` datetime(6) NOT NULL,
+              PRIMARY KEY (`Id`)
+            ) CHARACTER SET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS `Products` (
+              `Id` char(36) NOT NULL,
+              `CategoryId` char(36) NOT NULL,
+              `Name` varchar(120) NOT NULL,
+              `Subtitle` varchar(200) NULL,
+              `CoverImageUrl` varchar(512) NULL,
+              `ImagesJson` longtext NULL,
+              `DetailHtml` longtext NULL,
+              `PriceCents` int NOT NULL DEFAULT 0,
+              `OriginalPriceCents` int NULL,
+              `Stock` int NOT NULL DEFAULT 0,
+              `SalesCount` int NOT NULL DEFAULT 0,
+              `Status` varchar(32) NOT NULL DEFAULT 'Draft',
+              `SortOrder` int NOT NULL DEFAULT 0,
+              `CreatedAt` datetime(6) NOT NULL,
+              `UpdatedAt` datetime(6) NOT NULL,
+              PRIMARY KEY (`Id`),
+              KEY `IX_Products_CategoryId_Status` (`CategoryId`,`Status`)
+            ) CHARACTER SET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS `ProductSkus` (
+              `Id` char(36) NOT NULL,
+              `ProductId` char(36) NOT NULL,
+              `Name` varchar(120) NOT NULL,
+              `PriceCents` int NOT NULL DEFAULT 0,
+              `OriginalPriceCents` int NULL,
+              `Stock` int NOT NULL DEFAULT 0,
+              `SalesCount` int NOT NULL DEFAULT 0,
+              `SortOrder` int NOT NULL DEFAULT 0,
+              `IsEnabled` tinyint(1) NOT NULL DEFAULT 1,
+              PRIMARY KEY (`Id`),
+              KEY `IX_ProductSkus_ProductId` (`ProductId`),
+              CONSTRAINT `FK_ProductSkus_Products_ProductId` FOREIGN KEY (`ProductId`) REFERENCES `Products` (`Id`) ON DELETE CASCADE
+            ) CHARACTER SET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS `UserAddresses` (
+              `Id` char(36) NOT NULL,
+              `WxUserId` char(36) NOT NULL,
+              `ReceiverName` varchar(64) NOT NULL,
+              `Phone` varchar(32) NOT NULL,
+              `Province` varchar(64) NOT NULL,
+              `City` varchar(64) NOT NULL,
+              `District` varchar(64) NOT NULL,
+              `Detail` varchar(256) NOT NULL,
+              `IsDefault` tinyint(1) NOT NULL DEFAULT 0,
+              `CreatedAt` datetime(6) NOT NULL,
+              `UpdatedAt` datetime(6) NOT NULL,
+              PRIMARY KEY (`Id`),
+              KEY `IX_UserAddresses_WxUserId` (`WxUserId`)
+            ) CHARACTER SET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS `MallOrders` (
+              `Id` char(36) NOT NULL,
+              `OrderNumber` varchar(64) NOT NULL,
+              `WxUserId` char(36) NOT NULL,
+              `Status` varchar(32) NOT NULL DEFAULT 'PendingPayment',
+              `PaymentStatus` varchar(32) NOT NULL DEFAULT 'Unpaid',
+              `ProductAmountCents` int NOT NULL DEFAULT 0,
+              `FreightCents` int NOT NULL DEFAULT 0,
+              `TotalAmountCents` int NOT NULL DEFAULT 0,
+              `ItemCount` int NOT NULL DEFAULT 0,
+              `ReceiverName` varchar(64) NOT NULL,
+              `ReceiverPhone` varchar(32) NOT NULL,
+              `Province` varchar(64) NOT NULL,
+              `City` varchar(64) NOT NULL,
+              `District` varchar(64) NOT NULL,
+              `Detail` varchar(256) NOT NULL,
+              `Note` varchar(256) NULL,
+              `ExpressCompany` varchar(64) NULL,
+              `ExpressNumber` varchar(64) NULL,
+              `CancellationReason` varchar(128) NULL,
+              `PaymentExpiresAt` datetime(6) NOT NULL,
+              `PaidAt` datetime(6) NULL,
+              `ShippedAt` datetime(6) NULL,
+              `ReceivedAt` datetime(6) NULL,
+              `CompletedAt` datetime(6) NULL,
+              `CancelledAt` datetime(6) NULL,
+              `CreatedAt` datetime(6) NOT NULL,
+              `UpdatedAt` datetime(6) NOT NULL,
+              PRIMARY KEY (`Id`),
+              UNIQUE KEY `IX_MallOrders_OrderNumber` (`OrderNumber`),
+              KEY `IX_MallOrders_WxUserId_CreatedAt` (`WxUserId`,`CreatedAt`)
+            ) CHARACTER SET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS `MallOrderItems` (
+              `Id` char(36) NOT NULL,
+              `OrderId` char(36) NOT NULL,
+              `ProductId` char(36) NOT NULL,
+              `SkuId` char(36) NOT NULL,
+              `ProductName` varchar(120) NOT NULL,
+              `SkuName` varchar(120) NOT NULL,
+              `CoverImageUrl` varchar(512) NULL,
+              `UnitPriceCents` int NOT NULL DEFAULT 0,
+              `Quantity` int NOT NULL DEFAULT 1,
+              `TotalCents` int NOT NULL DEFAULT 0,
+              PRIMARY KEY (`Id`),
+              KEY `IX_MallOrderItems_OrderId` (`OrderId`),
+              CONSTRAINT `FK_MallOrderItems_MallOrders_OrderId` FOREIGN KEY (`OrderId`) REFERENCES `MallOrders` (`Id`) ON DELETE CASCADE
+            ) CHARACTER SET=utf8mb4
+            """
+        };
+
+        foreach (var statement in statements)
+        {
+            await db.Database.ExecuteSqlRawAsync(statement);
+        }
+    }
+
+    /// <summary>
+    /// 商城演示商品：只在分类表为空时写入，避免覆盖运营已经配置好的数据。
+    /// </summary>
+    private static async Task EnsureMallSeedAsync(AppDbContext db)
+    {
+        if (await db.ProductCategories.AnyAsync())
+        {
+            return;
+        }
+
+        var ingest = new ProductCategory
+        {
+            Id = Guid.Parse("00000000-0000-0000-0000-000000000401"),
+            Name = "民宿好物",
+            SortOrder = 1
+        };
+        var bedding = new ProductCategory
+        {
+            Id = Guid.Parse("00000000-0000-0000-0000-000000000402"),
+            Name = "睡眠布草",
+            SortOrder = 2
+        };
+        var local = new ProductCategory
+        {
+            Id = Guid.Parse("00000000-0000-0000-0000-000000000403"),
+            Name = "在地风味",
+            SortOrder = 3
+        };
+        db.ProductCategories.AddRange(ingest, bedding, local);
+
+        var products = new[]
+        {
+            BuildDemoProduct(
+                "00000000-0000-0000-0000-000000000501",
+                ingest,
+                "民宿同款香薰礼盒",
+                "雪松与白茶，一盒三个香型",
+                "/static/prototype/store-hostel.jpg",
+                12800,
+                16800,
+                60,
+                new (string, string, int, int?, int)[]
+                {
+                    ("00000000-0000-0000-0000-000000000511", "三支装", 12800, 16800, 40),
+                    ("00000000-0000-0000-0000-000000000512", "六支装", 21800, 28800, 20)
+                }),
+            BuildDemoProduct(
+                "00000000-0000-0000-0000-000000000502",
+                bedding,
+                "全棉水洗四件套",
+                "60 支长绒棉，裸睡级手感",
+                "/static/prototype/store-city.jpg",
+                43900,
+                59900,
+                30,
+                new (string, string, int, int?, int)[]
+                {
+                    ("00000000-0000-0000-0000-000000000521", "1.5m 床", 43900, 59900, 15),
+                    ("00000000-0000-0000-0000-000000000522", "1.8m 床", 46900, 62900, 15)
+                }),
+            BuildDemoProduct(
+                "00000000-0000-0000-0000-000000000503",
+                bedding,
+                "记忆棉护颈枕",
+                "慢回弹，附赠可拆洗枕套",
+                "/static/prototype/home-hero.jpg",
+                15900,
+                19900,
+                80,
+                new (string, string, int, int?, int)[]
+                {
+                    ("00000000-0000-0000-0000-000000000531", "标准款", 15900, 19900, 50),
+                    ("00000000-0000-0000-0000-000000000532", "加高款", 17900, 21900, 30)
+                }),
+            BuildDemoProduct(
+                "00000000-0000-0000-0000-000000000504",
+                local,
+                "手作桂花乌龙",
+                "本地茶园拼配，冷泡更清爽",
+                "/static/prototype/store-hostel.jpg",
+                6800,
+                8800,
+                120,
+                new (string, string, int, int?, int)[]
+                {
+                    ("00000000-0000-0000-0000-000000000541", "50g 罐装", 6800, 8800, 80),
+                    ("00000000-0000-0000-0000-000000000542", "100g 礼盒", 11800, 15800, 40)
+                }),
+            BuildDemoProduct(
+                "00000000-0000-0000-0000-000000000505",
+                ingest,
+                "亚麻拖鞋两双装",
+                "透气不闷脚，旅途备用",
+                "/static/prototype/store-city.jpg",
+                3900,
+                null,
+                200,
+                new (string, string, int, int?, int)[]
+                {
+                    ("00000000-0000-0000-0000-000000000551", "米白", 3900, null, 100),
+                    ("00000000-0000-0000-0000-000000000552", "雾灰", 3900, null, 100)
+                }),
+            BuildDemoProduct(
+                "00000000-0000-0000-0000-000000000506",
+                local,
+                "山野蜂蜜 500g",
+                "一年一取，结晶属正常现象",
+                "/static/prototype/home-hero.jpg",
+                8800,
+                10800,
+                50,
+                new (string, string, int, int?, int)[]
+                {
+                    ("00000000-0000-0000-0000-000000000561", "500g 单瓶", 8800, 10800, 50)
+                })
+        };
+        db.Products.AddRange(products);
+    }
+
+    private static Product BuildDemoProduct(
+        string id,
+        ProductCategory category,
+        string name,
+        string subtitle,
+        string cover,
+        int priceCents,
+        int? originalPriceCents,
+        int stock,
+        (string Id, string Name, int PriceCents, int? OriginalPriceCents, int Stock)[] skus)
+    {
+        var product = new Product
+        {
+            Id = Guid.Parse(id),
+            CategoryId = category.Id,
+            Name = name,
+            Subtitle = subtitle,
+            CoverImageUrl = cover,
+            ImagesJson = JsonSerializer.Serialize(new[] { cover }),
+            DetailHtml = $"<p>{subtitle}</p><p>本商品为择居民宿自营，支持 7 天无理由退换（不影响二次销售）。</p>",
+            PriceCents = priceCents,
+            OriginalPriceCents = originalPriceCents,
+            Stock = stock,
+            SalesCount = 0,
+            Status = ProductStatuses.Active,
+            SortOrder = 0
+        };
+        for (var index = 0; index < skus.Length; index++)
+        {
+            var sku = skus[index];
+            product.Skus.Add(new ProductSku
+            {
+                Id = Guid.Parse(sku.Id),
+                ProductId = product.Id,
+                Name = sku.Name,
+                PriceCents = sku.PriceCents,
+                OriginalPriceCents = sku.OriginalPriceCents,
+                Stock = sku.Stock,
+                SortOrder = index,
+                IsEnabled = true
+            });
+        }
+
+        return product;
     }
 
     private static async Task EnsureWithdrawalColumnsAsync(AppDbContext db)

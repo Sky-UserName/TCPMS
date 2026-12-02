@@ -18,10 +18,21 @@
 		</view>
 
 		<view class="me-panel order-panel">
-			<view class="me-panel-heading"><view class="me-heading-title"><text>我的订单</text><text class="me-heading-caption">{{ !loggedIn ? '登录后同步' : (ordersSyncError ? '同步失败' : '实时同步') }}</text></view><view @tap="goOrders('all')"><text>查看更多</text><ProtoIcon name="chevron-right" :size="22" /></view></view>
+			<view class="me-panel-heading"><view class="me-heading-title"><text>酒店订单</text><text class="me-heading-caption">{{ !loggedIn ? '登录后同步' : (ordersSyncError ? '同步失败' : '实时同步') }}</text></view><view @tap="goOrders('all')"><text>查看更多</text><ProtoIcon name="chevron-right" :size="22" /></view></view>
 			<view class="me-order-summary"><view><text class="me-order-total">{{ orders.length }}</text><text>笔订单</text></view><text>{{ !loggedIn ? '登录后查看你的预订与入住记录' : (ordersSyncError ? '当前显示本机缓存' : '状态实时更新，入住更安心') }}</text></view>
 			<view class="me-order-grid">
 				<view v-for="item in orderShortcuts" :key="item.key" class="me-order-entry" @tap="goOrders(item.key)">
+					<view class="me-order-icon"><ProtoIcon :name="item.icon" :size="36" /></view>
+					<text>{{ item.label }}</text>
+				</view>
+			</view>
+		</view>
+
+		<!-- 商城订单：与酒店订单并列的另一套订单体系，状态和页面完全独立 -->
+		<view class="me-panel order-panel mall-order-panel">
+			<view class="me-panel-heading"><view class="me-heading-title"><text>商城订单</text><text class="me-heading-caption">{{ loggedIn ? '民宿好物' : '登录后同步' }}</text></view><view @tap="goMallOrders('all')"><text>查看更多</text><ProtoIcon name="chevron-right" :size="22" /></view></view>
+			<view class="me-order-grid">
+				<view v-for="item in mallOrderShortcuts" :key="item.key" class="me-order-entry" @tap="goMallOrders(item.key)">
 					<view class="me-order-icon"><ProtoIcon :name="item.icon" :size="36" /></view>
 					<text>{{ item.label }}</text>
 				</view>
@@ -139,6 +150,14 @@
 					{ key: 'stay', label: '可使用', icon: 'receipt', badge: '' },
 					{ key: 'done', label: '已使用', icon: 'check-circle', badge: '' },
 					{ key: 'refund', label: '取消/退款', icon: 'refresh', badge: '' }
+				],
+				// 商城订单走自己的状态页签，和上面酒店订单不是同一套状态机。
+				mallOrderShortcuts: [
+					{ key: 'all', label: '全部', icon: 'receipt' },
+					{ key: 'pendingPayment', label: '待付款', icon: 'clock' },
+					{ key: 'pendingShipment', label: '待发货', icon: 'store' },
+					{ key: 'pendingReceipt', label: '待收货', icon: 'location' },
+					{ key: 'afterSale', label: '售后', icon: 'help' }
 				],
 				featureEntries: [
 					{ title: '入驻申请', icon: 'store', action: 'apply' },
@@ -453,7 +472,11 @@
 				} catch (error) {
 					// 缓存写失败不影响跳转，订单页会退回「全部」。
 				}
-				goTab('/pages/order/list')
+				// 订单页已从 tabBar 让位给商城，只能用 navigateTo。
+				uni.navigateTo({ url: '/pages/order/list', fail: () => uni.reLaunch({ url: '/pages/order/list' }) })
+			},
+			goMallOrders(tab = 'all') {
+				goPage(`/pages/mall/order/list?status=${encodeURIComponent(tab || 'all')}`)
 			},
 			goTodayOrder() {
 				if (this.todayOrder) {

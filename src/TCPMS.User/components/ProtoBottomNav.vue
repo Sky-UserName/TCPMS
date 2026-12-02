@@ -49,11 +49,11 @@
 						path: '/pages/store/list'
 					},
 					{
-						key: 'orders',
-						label: '订单',
+						key: 'mall',
+						label: '商城',
 						icon: '/static/prototype-icons/nav-orders-idle.png',
 						activeIcon: '/static/prototype-icons/nav-orders-active-2.png',
-						path: '/pages/order/list'
+						path: '/pages/mall/index'
 					},
 					{
 						key: 'messages',

@@ -312,6 +312,24 @@ public sealed class WeChatPayService(
     public async Task<WeChatJsapiPayment> CreateJsapiPaymentAsync(
         BookingOrder order,
         string openId,
+        CancellationToken cancellationToken) =>
+        await CreateJsapiPaymentAsync(
+            order.OrderNumber,
+            order.TotalAmountCents,
+            order.Currency,
+            $"民宿预订-{order.OrderNumber}",
+            openId,
+            cancellationToken);
+
+    /// <summary>
+    /// 通用 JSAPI 下单：商城订单与住宿订单共用同一套签名/下单逻辑，只按单号与金额区分。
+    /// </summary>
+    public async Task<WeChatJsapiPayment> CreateJsapiPaymentAsync(
+        string outTradeNumber,
+        int amountCents,
+        string currency,
+        string description,
+        string openId,
         CancellationToken cancellationToken)
     {
         EnsurePaymentConfigured();
@@ -319,18 +337,22 @@ public sealed class WeChatPayService(
         {
             throw new InvalidOperationException("缺少微信用户 openid");
         }
+        if (string.IsNullOrWhiteSpace(outTradeNumber))
+        {
+            throw new InvalidOperationException("缺少商户订单号");
+        }
 
         var requestBody = new
         {
             appid = _options.MiniProgramAppId,
             mchid = _options.MerchantId,
-            description = $"民宿预订-{order.OrderNumber}",
-            out_trade_no = order.OrderNumber,
+            description,
+            out_trade_no = outTradeNumber,
             notify_url = BuildNotifyUrl(),
             amount = new
             {
-                total = order.TotalAmountCents,
-                currency = order.Currency
+                total = amountCents,
+                currency = string.IsNullOrWhiteSpace(currency) ? "CNY" : currency
             },
             payer = new { openid = openId }
         };

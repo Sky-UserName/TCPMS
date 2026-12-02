@@ -1093,3 +1093,89 @@ export const fetchCarousel = async () => {
 // 服务协议、隐私政策、联系客服等说明页面的文案由后端下发，页面只负责渲染。
 export const fetchPageContent = (key) => apiRequest({ path: `/pages/${encodeURIComponent(key)}` })
 
+
+// ---------------- 商城 ----------------
+// 商品与分类公开可读；地址、订单走登录态。
+
+export const fetchMallHome = () => apiRequest({ path: '/mall/home' })
+
+export const fetchMallCategories = async () => {
+	const data = await apiRequest({ path: '/mall/categories' })
+	return Array.isArray(data) ? data : []
+}
+
+export const fetchMallProducts = (params = {}) => apiRequest({
+	path: '/mall/products',
+	query: {
+		categoryId: params.categoryId || '',
+		keyword: params.keyword || '',
+		sort: params.sort || 'default',
+		page: params.page || 1,
+		pageSize: params.pageSize || 20
+	}
+})
+
+export const fetchMallProduct = (id) => apiRequest({ path: `/mall/products/${encodeURIComponent(id)}` })
+
+export const fetchMallAddresses = async () => {
+	const data = await apiRequest({ path: '/mall/addresses' })
+	return Array.isArray(data) ? data : []
+}
+
+export const saveMallAddress = (payload = {}) => apiRequest({
+	path: '/mall/addresses',
+	method: 'POST',
+	data: payload
+})
+
+export const setMallDefaultAddress = (id) => apiRequest({
+	path: `/mall/addresses/${encodeURIComponent(id)}/default`,
+	method: 'POST'
+})
+
+export const removeMallAddress = (id) => apiRequest({
+	path: `/mall/addresses/${encodeURIComponent(id)}`,
+	method: 'DELETE'
+})
+
+export const createMallOrder = (payload = {}) => apiRequest({
+	path: '/mall/orders',
+	method: 'POST',
+	data: payload
+})
+
+// 仅开发联调：后端 /mock-pay 只在 Development 环境开放，生产构建里 ALLOW_MOCK_PAY 恒为 false。
+export const mockPayMallOrder = (id) => apiRequest({
+	path: `/mall/orders/${encodeURIComponent(id)}/mock-pay`,
+	method: 'POST'
+})
+
+export const fetchMallOrders = (params = {}) => apiRequest({
+	path: '/mall/orders',
+	query: {
+		status: params.status || 'all',
+		page: params.page || 1,
+		pageSize: params.pageSize || 20
+	}
+})
+
+export const fetchMallOrder = (id) => apiRequest({ path: `/mall/orders/${encodeURIComponent(id)}` })
+
+export const cancelMallOrder = (id) => apiRequest({
+	path: `/mall/orders/${encodeURIComponent(id)}/cancel`,
+	method: 'POST'
+})
+
+export const confirmMallOrder = (id) => apiRequest({
+	path: `/mall/orders/${encodeURIComponent(id)}/confirm`,
+	method: 'POST'
+})
+
+export const payMallOrder = async (id) => {
+	const code = await requestPayLoginCode()
+	return apiRequest({
+		path: `/mall/orders/${encodeURIComponent(id)}/pay`,
+		method: 'POST',
+		data: code ? { code } : {}
+	})
+}

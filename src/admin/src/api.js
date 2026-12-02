@@ -179,3 +179,37 @@ export function formatDate(value) {
     day: '2-digit'
   })
 }
+
+// 带鉴权头的文件下载：导出 CSV 这类接口走 fetch 拿 blob，再触发浏览器保存。
+export async function downloadFile(path, fallbackName = 'export.csv') {
+  const headers = new Headers()
+  const token = getToken()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+
+  const response = await fetch(`${API_BASE_URL}${path}`, { headers })
+  if (!response.ok) {
+    let message = '下载失败'
+    try {
+      const body = await response.json()
+      message = body?.message || message
+    } catch {
+      // 非 JSON 错误体，保留默认文案
+    }
+    throw new Error(message)
+  }
+
+  const blob = await response.blob()
+  const disposition = response.headers.get('Content-Disposition') || ''
+  const matched = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i)
+  const filename = matched ? decodeURIComponent(matched[1]) : fallbackName
+
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+  return filename
+}

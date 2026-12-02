@@ -868,6 +868,38 @@ api.MapPost("/payments/wechat/notify", async (
         return Results.Ok(new { code = "SUCCESS", message = "已接收非成功状态通知" });
     }
 
+    // 商城订单与住宿订单是两张表，单号前缀不同：SPM 走商城，其余仍走住宿订单。
+    // 不区分就会被判「订单不存在」并让微信反复重试。
+    if (MallOrderNumbers.IsMallOrder(notification.OutTradeNumber))
+    {
+        var mallOrder = await db.MallOrders
+            .Include(x => x.Items)
+            .SingleOrDefaultAsync(
+                item => item.OrderNumber == notification.OutTradeNumber,
+                cancellationToken);
+        if (mallOrder is null)
+        {
+            return Results.Json(
+                new { code = "FAIL", message = "订单不存在" },
+                statusCode: StatusCodes.Status404NotFound);
+        }
+        if (notification.TotalAmountCents != mallOrder.TotalAmountCents)
+        {
+            return Results.Json(
+                new { code = "FAIL", message = "支付金额校验失败" },
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        await MallPaymentService.MarkOrderPaidAsync(
+            db,
+            mallOrder,
+            notification.TransactionId,
+            body,
+            cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        return Results.Ok(new { code = "SUCCESS", message = "成功" });
+    }
+
     var order = await db.BookingOrders.SingleOrDefaultAsync(
         item => item.OrderNumber == notification.OutTradeNumber,
         cancellationToken);
@@ -1096,9 +1128,13 @@ stores.MapPost("/{id:guid}/geo/reverse", async (
     }
 }).RequireAuthorization("Admin");
 
+// 商城：商品/分类公开可读，地址与订单需要小程序登录态。
+api.MapMallEndpoints();
+
 var admin = api.MapGroup("/admin")
     .WithTags("管理后台")
     .RequireAuthorization("Admin");
+admin.MapMallAdminEndpoints();
 admin.MapGet("/metrics", async (
     AppDbContext db,
     ClaimsPrincipal principal,

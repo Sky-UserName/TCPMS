@@ -83,7 +83,7 @@
             <el-tag :type="statusType(row.status)" effect="light">{{ statusLabel(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="176" fixed="right">
+        <el-table-column label="操作" width="220" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">
               <template v-if="canApprove">
@@ -91,6 +91,7 @@
                 <el-button v-if="row.status !== 'hidden'" type="warning" link @click="moderate(row, 'hidden')">不通过</el-button>
               </template>
               <el-button v-if="canEdit" type="primary" link @click="openEdit(row)">编辑</el-button>
+              <el-button v-if="canEdit" type="danger" link @click="removeRow(row)">删除</el-button>
             </div>
           </template>
         </el-table-column>
@@ -162,7 +163,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Lock, Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { get, put, uploadFile } from '../api'
+import { del, get, put, uploadFile } from '../api'
 import { requestNotificationRefresh } from '../notifications'
 import AdminPager from '../components/AdminPager.vue'
 
@@ -255,6 +256,22 @@ function replaceRow(saved) {
   const index = reviews.value.findIndex((review) => review.id === saved.id)
   if (index >= 0) reviews.value[index] = saved
 }
+// 删除评价会连带删除审核记录，属于不可恢复操作，必须二次确认。
+async function removeRow(row) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除这条评价吗？删除后用户端不再展示，且无法恢复。`,
+      '删除评价',
+      { type: 'warning' }
+    )
+    await del(`/admin/reviews/${row.id}`)
+    ElMessage.success('评价已删除')
+    await load(true)
+  } catch (error) {
+    if (error !== 'cancel') ElMessage.error(error.message || '删除失败')
+  }
+}
+
 async function moderate(row, status) {
   const approving = status === 'published'
   const label = approving ? '通过' : '不通过'

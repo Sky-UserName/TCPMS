@@ -189,6 +189,7 @@ import {
   Expand,
   Fold,
   FullScreen,
+  Goods,
   House,
   Location,
   Menu,
@@ -196,6 +197,7 @@ import {
   Operation,
   Refresh,
   Search,
+  ShoppingCart,
   Tickets,
   UserFilled,
   Wallet
@@ -257,7 +259,7 @@ const notificationVisible = ref(false)
 const firstNoticeVisible = ref(false)
 const knownNotificationIds = ref(new Set())
 const notificationInitialized = ref(false)
-const expandedGroups = ref({ core: true, property: true, storeManagement: true, storePermissions: false, config: false, finance: false, system: false })
+const expandedGroups = ref({ core: true, mall: true, property: true, storeManagement: true, storePermissions: false, config: false, finance: false, system: false })
 const menuSearching = computed(() => Boolean(menuQuery.value.trim()))
 const { state: notificationState, items: notificationItems, pendingCount: notificationCount } = useAdminNotifications()
 let notificationTimer
@@ -266,6 +268,14 @@ const groups = [
   { key: 'core', label: '工作台', items: [
     { key: 'dashboard', label: '控制台', icon: Operation, badge: 'hot' },
   ] },
+  {
+    key: 'mall',
+    label: '商城管理',
+    items: [
+      { key: 'mallProducts', label: '商品管理', icon: Goods },
+      { key: 'mallOrders', label: '商城订单', icon: ShoppingCart }
+    ]
+  },
   {
     key: 'property',
     label: '民宿管理',

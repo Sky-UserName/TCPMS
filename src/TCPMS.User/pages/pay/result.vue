@@ -138,7 +138,8 @@
 				goPage(`/pages/order/detail?id=${this.order.id}`)
 			},
 			goOrderList() {
-				goTab('/pages/order/list')
+				// 订单页已从 tabBar 让位给商城，这里必须用 navigateTo，否则 switchTab 会失败。
+				uni.navigateTo({ url: '/pages/order/list', fail: () => uni.reLaunch({ url: '/pages/order/list' }) })
 			},
 			async payOrder() {
 				if (this.status === 'query') return
