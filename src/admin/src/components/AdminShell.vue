@@ -188,6 +188,7 @@ import {
   Picture,
   Expand,
   Fold,
+  ChatDotRound,
   FullScreen,
   Goods,
   House,
@@ -259,7 +260,7 @@ const notificationVisible = ref(false)
 const firstNoticeVisible = ref(false)
 const knownNotificationIds = ref(new Set())
 const notificationInitialized = ref(false)
-const expandedGroups = ref({ core: true, mall: true, property: true, storeManagement: true, storePermissions: false, config: false, finance: false, system: false })
+const expandedGroups = ref({ core: true, communityGroup: true, mall: true, property: true, storeManagement: true, storePermissions: false, config: false, finance: false, system: false })
 const menuSearching = computed(() => Boolean(menuQuery.value.trim()))
 const { state: notificationState, items: notificationItems, pendingCount: notificationCount } = useAdminNotifications()
 let notificationTimer
@@ -274,6 +275,13 @@ const groups = [
     items: [
       { key: 'mallProducts', label: '商品管理', icon: Goods },
       { key: 'mallOrders', label: '商城订单', icon: ShoppingCart }
+    ]
+  },
+  {
+    key: 'communityGroup',
+    label: '社区管理',
+    items: [
+      { key: 'community', label: '租客社区', icon: ChatDotRound }
     ]
   },
   {

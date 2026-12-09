@@ -1,6 +1,6 @@
 <template>
 	<view class="proto-page message-page">
-		<ProtoHeader title="消息" :back="false" title-align="center" theme="green" />
+		<ProtoHeader title="消息" back title-align="center" theme="green" />
 		<CacheRefreshIndicator :refreshing="pullRefreshing" />
 
 		<view v-if="messages.length" class="message-list">
@@ -21,14 +21,12 @@
 
 		<ProtoEmptyState v-else />
 
-		<ProtoBottomNav active="messages" variant="root" />
 	</view>
 </template>
 
 <script>
 	import ProtoHeader from '@/components/ProtoHeader.vue'
 	import CacheRefreshIndicator from '@/components/CacheRefreshIndicator.vue'
-	import ProtoBottomNav from '@/components/ProtoBottomNav.vue'
 	import ProtoIcon from '@/components/ProtoIcon.vue'
 	import ProtoEmptyState from '@/components/ProtoEmptyState.vue'
 	import { fetchMyMessages, markMyMessageRead } from '@/common/api.js'
@@ -36,7 +34,7 @@
 	import { runPullRefresh } from '@/common/pull-refresh.js'
 
 	export default {
-		components: { ProtoHeader, CacheRefreshIndicator, ProtoBottomNav, ProtoIcon, ProtoEmptyState },
+		components: { ProtoHeader, CacheRefreshIndicator, ProtoIcon, ProtoEmptyState },
 		data() {
 			return {
 				messages: [],
@@ -44,7 +42,7 @@
 			}
 		},
 		async onShow() {
-			uni.hideTabBar({ animation: false, fail: () => {} })
+			// 消息已从底部栏移到「我的 → 消息中心」，这里是普通页面，不再是 tab 页。
 			await this.loadMessages()
 		},
 		onPullDownRefresh() {
@@ -76,9 +74,9 @@
 <style lang="scss" scoped>
 	.message-page {
 		min-height: 100vh;
-		padding-bottom: 156rpx;
-		padding-bottom: calc(156rpx + constant(safe-area-inset-bottom));
-		padding-bottom: calc(156rpx + env(safe-area-inset-bottom));
+		padding-bottom: 60rpx;
+		padding-bottom: calc(60rpx + constant(safe-area-inset-bottom));
+		padding-bottom: calc(60rpx + env(safe-area-inset-bottom));
 		background: #f5fafb;
 	}
 

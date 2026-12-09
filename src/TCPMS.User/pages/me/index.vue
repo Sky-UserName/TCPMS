@@ -68,7 +68,10 @@
 			<view class="me-panel-heading"><text>我的功能</text></view>
 			<view class="me-function-grid">
 				<view v-for="item in visibleFeatureEntries" :key="item.title" class="me-function-entry" @tap="handleFeature(item)">
-					<view class="me-function-icon"><ProtoIcon :name="item.icon" :size="38" /></view>
+					<view class="me-function-icon">
+						<ProtoIcon :name="item.icon" :size="38" />
+						<view v-if="item.badge === 'unreadCount' && unreadMessageCount" class="me-function-badge">{{ unreadMessageCount > 99 ? '99+' : unreadMessageCount }}</view>
+					</view>
 					<text>{{ item.title }}</text>
 				</view>
 			</view>
@@ -111,7 +114,7 @@
 	import { goPage, goTab, prototypeImages, showToast } from '@/common/prototype.js'
 	import { getApiToken, getGuests, getMerchantProfile, getOrders, getProfile, isLoggedIn, logout, saveMerchantProfile, setLoggedIn } from '@/common/app-store.js'
 	import { IS_DEV_BUILD } from '@/common/env.js'
-	import { fetchMerchantPermissionMenus, fetchMerchantProfile, fetchMerchantStores, fetchMiniappProfile, fetchMySummary, fetchRemoteOrders, getApiAssetUrl, setActiveMerchantStore } from '@/common/api.js'
+	import { fetchMerchantPermissionMenus, fetchMerchantProfile, fetchMerchantStores, fetchMiniappProfile, fetchMyMessages, fetchMySummary, fetchRemoteOrders, getApiAssetUrl, setActiveMerchantStore } from '@/common/api.js'
 	import { scanAndVerifyOrder } from '@/common/verify.js'
 
 	// 个人中心「民宿管理」不展示的入口：发布房源、订阅消息。
@@ -160,6 +163,8 @@
 					{ key: 'afterSale', label: '售后', icon: 'help' }
 				],
 				featureEntries: [
+					// 消息已从底部栏让位给社区，入口收到这里，未读数用角标提示。
+					{ title: '消息中心', icon: 'document', route: '/pages/message/list', badge: 'unreadCount' },
 					{ title: '入驻申请', icon: 'store', action: 'apply' },
 					{ title: '在线客服', icon: 'support', route: '/pages/service/contact' },
 					...(IS_DEV_BUILD ? [{ title: '清除本地缓存', icon: 'refresh', action: 'clearLocal' }] : []),
@@ -167,6 +172,7 @@
 				],
 				merchantEntries: [],
 				merchantMenuError: false,
+				unreadMessageCount: 0,
 				// 账号名下的民宿列表与切换弹层
 				merchantStores: [],
 				storePickerVisible: false,
@@ -232,8 +238,23 @@
 			this.loadMerchantEntries()
 			this.loadMerchantStores()
 			this.refreshRemoteOrders()
+			this.loadUnreadMessageCount()
 		},
 		methods: {
+			async loadUnreadMessageCount() {
+				// 消息不在底栏了，这里用角标兜住「漏看消息」的风险；失败只影响角标，不打扰用户。
+				if (!getApiToken()) {
+					this.unreadMessageCount = 0
+					return
+				}
+				try {
+					const messages = await fetchMyMessages()
+					const list = Array.isArray(messages) ? messages : []
+					this.unreadMessageCount = list.filter((item) => item && item.unread).length
+				} catch (error) {
+					this.unreadMessageCount = 0
+				}
+			},
 			async refreshAccount() {
 				if (!getApiToken()) return
 				try {
@@ -784,6 +805,7 @@
 
 	.me-order-icon,
 	.me-function-icon {
+		position: relative;
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -793,6 +815,21 @@
 		color: var(--proto-primary-dark);
 		background: #eef9fb;
 		border-radius: 18rpx;
+	}
+
+	.me-function-badge {
+		position: absolute;
+		top: -10rpx;
+		right: -14rpx;
+		min-width: 30rpx;
+		height: 30rpx;
+		padding: 0 8rpx;
+		color: #ffffff;
+		background: #e05252;
+		border-radius: 999rpx;
+		font-size: 19rpx;
+		line-height: 30rpx;
+		text-align: center;
 	}
 
 	.me-order-entry > text,

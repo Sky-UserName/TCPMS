@@ -56,11 +56,11 @@
 						path: '/pages/mall/index'
 					},
 					{
-						key: 'messages',
-						label: '消息',
-						icon: '/static/prototype-icons/ui-support.png',
-						activeIcon: '/static/prototype-icons/ui-support-active.png',
-						path: '/pages/message/list'
+						key: 'community',
+						label: '社区',
+						icon: '/static/prototype-icons/nav-community-idle.png',
+						activeIcon: '/static/prototype-icons/nav-community-active.png',
+						path: '/pages/community/index'
 					},
 					{
 						key: 'me',

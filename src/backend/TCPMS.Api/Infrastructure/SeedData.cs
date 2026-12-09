@@ -42,12 +42,14 @@ public static class SeedData
         await EnsureWxUserColumnsAsync(db);
         await EnsureWithdrawalColumnsAsync(db);
         await EnsureMallTablesAsync(db);
+        await EnsureCommunityTablesAsync(db);
         await SeedRegionsAsync(db);
 
         var roles = await SeedRolesAsync(db);
         await SeedAdminAsync(db, configuration, passwordHasher, roles);
         await SeedConfigurationAsync(db);
         await EnsureMallSeedAsync(db);
+        await EnsureCommunitySeedAsync(db);
         await db.SaveChangesAsync();
         // 老库里的占位品牌与已下线的「要点卡片」模块在这里一次性清理。
         await NormalizeLegacyContentAsync(db);
@@ -368,6 +370,103 @@ public static class SeedData
         {
             await db.Database.ExecuteSqlRawAsync(statement);
         }
+    }
+
+    /// <summary>
+    /// 社区四张表。和商城一样，EnsureCreated 不会给已存在的库补表，这里显式兜底。
+    /// </summary>
+    private static async Task EnsureCommunityTablesAsync(AppDbContext db)
+    {
+        if (!db.Database.IsRelational())
+        {
+            return;
+        }
+
+        var statements = new[]
+        {
+            """
+            CREATE TABLE IF NOT EXISTS `CommunityTopics` (
+              `Id` char(36) NOT NULL,
+              `Name` varchar(64) NOT NULL,
+              `SortOrder` int NOT NULL DEFAULT 0,
+              `IsEnabled` tinyint(1) NOT NULL DEFAULT 1,
+              `PostCount` int NOT NULL DEFAULT 0,
+              `CreatedAt` datetime(6) NOT NULL,
+              PRIMARY KEY (`Id`),
+              KEY `IX_CommunityTopics_SortOrder` (`SortOrder`)
+            ) CHARACTER SET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS `CommunityPosts` (
+              `Id` char(36) NOT NULL,
+              `AuthorUserId` char(36) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,
+              `TopicId` char(36) NULL,
+              `Title` varchar(120) NOT NULL,
+              `Content` longtext NOT NULL,
+              `ImagesJson` longtext NULL,
+              `Status` varchar(32) NOT NULL DEFAULT 'Pending',
+              `ModerationNote` varchar(256) NULL,
+              `IsPinned` tinyint(1) NOT NULL DEFAULT 0,
+              `IsFeatured` tinyint(1) NOT NULL DEFAULT 0,
+              `LikeCount` int NOT NULL DEFAULT 0,
+              `CommentCount` int NOT NULL DEFAULT 0,
+              `ViewCount` int NOT NULL DEFAULT 0,
+              `CreatedAt` datetime(6) NOT NULL,
+              `UpdatedAt` datetime(6) NOT NULL,
+              PRIMARY KEY (`Id`),
+              KEY `IX_CommunityPosts_Status_IsPinned_CreatedAt` (`Status`,`IsPinned`,`CreatedAt`),
+              KEY `IX_CommunityPosts_TopicId_Status` (`TopicId`,`Status`),
+              KEY `IX_CommunityPosts_AuthorUserId_CreatedAt` (`AuthorUserId`,`CreatedAt`),
+              CONSTRAINT `FK_CommunityPosts_CommunityTopics_TopicId` FOREIGN KEY (`TopicId`) REFERENCES `CommunityTopics` (`Id`) ON DELETE SET NULL
+            ) CHARACTER SET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS `CommunityComments` (
+              `Id` char(36) NOT NULL,
+              `PostId` char(36) NOT NULL,
+              `AuthorUserId` char(36) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,
+              `Content` varchar(1000) NOT NULL,
+              `Status` varchar(32) NOT NULL DEFAULT 'Published',
+              `CreatedAt` datetime(6) NOT NULL,
+              PRIMARY KEY (`Id`),
+              KEY `IX_CommunityComments_PostId_Status_CreatedAt` (`PostId`,`Status`,`CreatedAt`),
+              KEY `IX_CommunityComments_AuthorUserId` (`AuthorUserId`),
+              CONSTRAINT `FK_CommunityComments_CommunityPosts_PostId` FOREIGN KEY (`PostId`) REFERENCES `CommunityPosts` (`Id`) ON DELETE CASCADE
+            ) CHARACTER SET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS `CommunityLikes` (
+              `PostId` char(36) NOT NULL,
+              `UserId` char(36) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,
+              `CreatedAt` datetime(6) NOT NULL,
+              PRIMARY KEY (`PostId`,`UserId`),
+              KEY `IX_CommunityLikes_UserId_CreatedAt` (`UserId`,`CreatedAt`),
+              CONSTRAINT `FK_CommunityLikes_CommunityPosts_PostId` FOREIGN KEY (`PostId`) REFERENCES `CommunityPosts` (`Id`) ON DELETE CASCADE
+            ) CHARACTER SET=utf8mb4
+            """
+        };
+
+        foreach (var statement in statements)
+        {
+            await db.Database.ExecuteSqlRawAsync(statement);
+        }
+    }
+
+    /// <summary>
+    /// 默认话题。只在话题表为空时写入，运营改过之后不会被覆盖。
+    /// </summary>
+    private static async Task EnsureCommunitySeedAsync(AppDbContext db)
+    {
+        if (await db.CommunityTopics.AnyAsync())
+        {
+            return;
+        }
+
+        db.CommunityTopics.AddRange(
+            new CommunityTopic { Id = Guid.NewGuid(), Name = "住宿体验", SortOrder = 1 },
+            new CommunityTopic { Id = Guid.NewGuid(), Name = "城市漫游", SortOrder = 2 },
+            new CommunityTopic { Id = Guid.NewGuid(), Name = "民宿日常", SortOrder = 3 },
+            new CommunityTopic { Id = Guid.NewGuid(), Name = "好物分享", SortOrder = 4 });
     }
 
     /// <summary>

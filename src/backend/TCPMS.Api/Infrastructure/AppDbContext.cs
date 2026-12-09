@@ -33,6 +33,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<UserAddress> UserAddresses => Set<UserAddress>();
     public DbSet<MallOrder> MallOrders => Set<MallOrder>();
     public DbSet<MallOrderItem> MallOrderItems => Set<MallOrderItem>();
+    public DbSet<CommunityTopic> CommunityTopics => Set<CommunityTopic>();
+    public DbSet<CommunityPost> CommunityPosts => Set<CommunityPost>();
+    public DbSet<CommunityComment> CommunityComments => Set<CommunityComment>();
+    public DbSet<CommunityLike> CommunityLikes => Set<CommunityLike>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -447,5 +451,52 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             .WithMany(x => x.Items)
             .HasForeignKey(x => x.OrderId)
             .OnDelete(DeleteBehavior.Cascade);
+
+        // ---------------- 社区 ----------------
+        // 列表按「置顶 → 时间」排序，所以索引带上 IsPinned + CreatedAt。
+        modelBuilder.Entity<CommunityPost>()
+            .HasIndex(x => new { x.Status, x.IsPinned, x.CreatedAt });
+
+        modelBuilder.Entity<CommunityPost>()
+            .HasIndex(x => new { x.TopicId, x.Status });
+
+        modelBuilder.Entity<CommunityPost>()
+            .HasIndex(x => new { x.AuthorUserId, x.CreatedAt });
+
+        modelBuilder.Entity<CommunityPost>()
+            .HasOne(x => x.Author)
+            .WithMany()
+            .HasForeignKey(x => x.AuthorUserId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<CommunityPost>()
+            .HasOne(x => x.Topic)
+            .WithMany(x => x.Posts)
+            .HasForeignKey(x => x.TopicId)
+            .OnDelete(DeleteBehavior.SetNull);
+
+        modelBuilder.Entity<CommunityComment>()
+            .HasIndex(x => new { x.PostId, x.Status, x.CreatedAt });
+
+        modelBuilder.Entity<CommunityComment>()
+            .HasOne(x => x.Post)
+            .WithMany(x => x.Comments)
+            .HasForeignKey(x => x.PostId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<CommunityComment>()
+            .HasOne(x => x.Author)
+            .WithMany()
+            .HasForeignKey(x => x.AuthorUserId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<CommunityLike>()
+            .HasKey(x => new { x.PostId, x.UserId });
+
+        modelBuilder.Entity<CommunityLike>()
+            .HasIndex(x => new { x.UserId, x.CreatedAt });
+
+        modelBuilder.Entity<CommunityTopic>()
+            .HasIndex(x => x.SortOrder);
     }
 }

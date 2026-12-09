@@ -1179,3 +1179,71 @@ export const payMallOrder = async (id) => {
 		data: code ? { code } : {}
 	})
 }
+
+// ---------------- 租客社区 ----------------
+// 浏览公开；发帖、评论、点赞需要登录态，未登录时后端返回 401，由 apiRequest 统一引导登录。
+
+export const fetchCommunityTopics = async () => {
+	const data = await apiRequest({ path: '/community/topics' })
+	return Array.isArray(data) ? data : []
+}
+
+export const fetchCommunityPosts = (params = {}) => apiRequest({
+	path: '/community/posts',
+	query: {
+		topicId: params.topicId || '',
+		sort: params.sort || 'latest',
+		keyword: (params.keyword || '').trim(),
+		page: params.page || 1,
+		pageSize: params.pageSize || 10
+	}
+})
+
+export const fetchCommunityPost = (id) => apiRequest({ path: `/community/posts/${encodeURIComponent(id)}` })
+
+export const publishCommunityPost = (payload = {}) => apiRequest({
+	path: '/community/posts',
+	method: 'POST',
+	data: payload
+})
+
+export const removeCommunityPost = (id) => apiRequest({
+	path: `/community/posts/${encodeURIComponent(id)}`,
+	method: 'DELETE'
+})
+
+// 点赞是 toggle：同一个接口点一次赞、再点一次取消。
+export const toggleCommunityLike = (id) => apiRequest({
+	path: `/community/posts/${encodeURIComponent(id)}/like`,
+	method: 'POST'
+})
+
+export const fetchCommunityComments = (id, params = {}) => apiRequest({
+	path: `/community/posts/${encodeURIComponent(id)}/comments`,
+	query: {
+		page: params.page || 1,
+		pageSize: params.pageSize || 20
+	}
+})
+
+export const createCommunityComment = (id, payload = {}) => apiRequest({
+	path: `/community/posts/${encodeURIComponent(id)}/comments`,
+	method: 'POST',
+	data: payload
+})
+
+export const removeCommunityComment = (id) => apiRequest({
+	path: `/community/comments/${encodeURIComponent(id)}`,
+	method: 'DELETE'
+})
+
+export const fetchMyCommunityPosts = (params = {}) => apiRequest({
+	path: '/community/mine',
+	query: {
+		type: params.type || 'posts',
+		page: params.page || 1,
+		pageSize: params.pageSize || 10
+	}
+})
+
+export const uploadCommunityImage = (filePath) => uploadMerchantImage('/community/uploads', filePath)

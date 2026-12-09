@@ -81,6 +81,11 @@ builder.Services.AddHttpClient<WeChatPayService>(client =>
     client.Timeout = TimeSpan.FromSeconds(10);
     client.DefaultRequestHeaders.UserAgent.ParseAdd("TCPMS/1.0");
 });
+builder.Services.AddHttpClient<WeChatContentSecurityService>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(6);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("TCPMS/1.0");
+});
 
 var databaseProvider = builder.Configuration["Database:Provider"] ?? "MySql";
 if (databaseProvider.Equals("InMemory", StringComparison.OrdinalIgnoreCase))
@@ -1131,10 +1136,14 @@ stores.MapPost("/{id:guid}/geo/reverse", async (
 // 商城：商品/分类公开可读，地址与订单需要小程序登录态。
 api.MapMallEndpoints();
 
+// 社区：浏览公开，发帖/评论/点赞需要小程序登录态。
+api.MapCommunityEndpoints();
+
 var admin = api.MapGroup("/admin")
     .WithTags("管理后台")
     .RequireAuthorization("Admin");
 admin.MapMallAdminEndpoints();
+admin.MapCommunityAdminEndpoints();
 admin.MapGet("/metrics", async (
     AppDbContext db,
     ClaimsPrincipal principal,

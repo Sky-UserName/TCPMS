@@ -51,6 +51,7 @@ import LegalDocsView from './views/LegalDocsView.vue'
 import WithdrawalsView from './views/WithdrawalsView.vue'
 import MallProductsView from './views/MallProductsView.vue'
 import MallOrdersView from './views/MallOrdersView.vue'
+import CommunityView from './views/CommunityView.vue'
 
 const activeView = ref('dashboard')
 // getToken 已过滤过期令牌；有令牌时先进入校验态，避免首帧就把后台外壳挂起来。
@@ -65,6 +66,7 @@ const views = {
   dashboard: DashboardView,
   mallProducts: MallProductsView,
   mallOrders: MallOrdersView,
+  community: CommunityView,
   stores: StoresView,
   catalog: CatalogView,
   refunds: RefundsView,
